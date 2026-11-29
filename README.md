@@ -4,7 +4,7 @@
 
 Soundings scans a project on your own machine and records what it finds: which AI providers it calls, where data is stored and sent, how users sign in, how keys are handled. Answers to a client's security questionnaire are then built from those findings, and anything the code can't tell it becomes a question for you. Your code never leaves your machine.
 
-Status: 0.1.0. Scanning, questions, answers, questionnaire import, verification, licensing, the five documents and the exports work. Available on npm as `soundings-cli`.
+Status: 0.3.1. Scanning, questions, answers, questionnaire import, verification, licensing, the five documents and the exports work. Available on npm as `soundings-cli`.
 
 ```
 soundings scan .                         # what does the code show?
@@ -16,8 +16,8 @@ soundings verify draft.md                # check any text against the evidence
 ```
 
 ```
-  Soundings 0.0.1  ·  notes-saas  ·  nextjs, react, stripe, supabase-js
-  10 files, 14 detectors, 64 ms. Your code never left this machine.
+  Soundings 0.3.1  ·  notes-saas  ·  nextjs, react, stripe, supabase-js
+  11 files, 15 detectors, 62 ms. Your code never left this machine.
 
   AI providers
    EV-3acc7131  OpenAI  [stated by the code]
@@ -31,7 +31,7 @@ soundings verify draft.md                # check any text against the evidence
 
 ## What it does
 
-- **Scans locally.** No network calls, no telemetry, no upload. It reads JavaScript and TypeScript projects (Next.js, Node/Express, Supabase, Firebase, Stripe and the main AI SDKs) and reports anything else as "couldn't determine".
+- **Scans locally.** No network calls, no telemetry, no upload. It reads JavaScript, TypeScript and Python projects (Next.js, Node/Express, FastAPI, Flask, Django, Supabase, Firebase, Stripe, Azure and the main AI SDKs) and reports anything else as "couldn't determine".
 - **Writes evidence, not code.** `soundings-evidence.json` holds file paths, line numbers and one-sentence claims. It never holds source code or secret values, and the scan fails loudly if a secret would end up in it.
 - **Says how sure it is.** Each fact is stated by the code, inferred, or "not found by the scan". An empty search is never presented as proof.
 - **Asks instead of guessing.** What the code can't show (a hosting region, an account setting at a provider, how long data is kept) becomes a question with a stable ID.
@@ -39,7 +39,7 @@ soundings verify draft.md                # check any text against the evidence
 - **Answers a standard question bank.** 43 questions on AI use, data, access, keys, logging, suppliers and incident response. Each sentence cites a scan fact or something you said, and the document ends with numbered sources. If your answer and the scan disagree, yours wins and the document notes the difference.
 
 - **Fills in a client's questionnaire.** Rows that clearly match a bank question are answered; everything else is marked and listed, never guessed.
-- **Checks any text.** `soundings verify` fails any statement without a real source that mentions what it claims, so an AI assistant's draft can be trusted only as far as it can be checked.
+- **Checks any text.** `soundings verify` fails a statement whose source is missing or doesn't mention what it claims, and warns on other uncited claims it can spot (with `--strict`, warnings fail too), so an AI assistant's draft can be trusted only as far as it can be checked.
 
 Scanning, questions and verification are free and make no network calls. The answers documents and questionnaire import are Soundings Pro; see [docs/plans.md](docs/plans.md) for exactly what the one licence check sends.
 

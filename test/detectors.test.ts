@@ -22,12 +22,16 @@ describe("AI providers", () => {
     ["@ai-sdk/groq", "Groq", `import { groq } from "@ai-sdk/groq";\nexport const m = groq("llama-3.1-8b-instant");\n`],
     ["@aws-sdk/client-bedrock-runtime", "AWS Bedrock", `import { BedrockRuntimeClient } from "@aws-sdk/client-bedrock-runtime";\nexport const c = new BedrockRuntimeClient({});\n`],
     ["@ai-sdk/amazon-bedrock", "AWS Bedrock", `import { bedrock } from "@ai-sdk/amazon-bedrock";\nexport const m = bedrock("amazon.nova-micro-v1:0");\n`],
+    ["ollama", "Ollama", `import ollama from "ollama";\nexport const c = ollama;\n`],
+    ["ollama", "Ollama", `import { Ollama } from "ollama/browser";\nexport const c = new Ollama({ host: "http://127.0.0.1:11434" });\n`],
+    ["@openrouter/sdk", "OpenRouter", `import { OpenRouter } from "@openrouter/sdk";\nexport const c = new OpenRouter();\n`],
+    ["@openrouter/ai-sdk-provider", "OpenRouter", `import { createOpenRouter } from "@openrouter/ai-sdk-provider";\nexport const p = createOpenRouter({});\n`],
   ];
   for (const [dep, subject, code] of cases) {
-    it(`flags ${subject} when ${dep} is imported`, () => {
+    it(`flags ${subject} when ${dep} is imported (${code.split("\n")[0]})`, () => {
       expect(factsOf({ "package.json": pkg([dep]), "src/ai.ts": code })).toContain(`ai_provider|${subject}|${subjectId(subject)}`);
     });
-    it(`ignores ${subject} (${dep}) named only in a comment, a string or a test`, () => {
+    it(`ignores ${subject} (${dep}) named only in a comment, a string or a test (${code.split("\n")[0]})`, () => {
       const files = {
         "package.json": pkg([dep]),
         "src/ai.ts": `// import X from "${dep}"\nexport const note = "we looked at ${dep}";\n`,
@@ -102,6 +106,8 @@ function subjectId(subject: string): string {
     Cohere: "ai-provider/cohere-sdk",
     Groq: "ai-provider/groq-sdk",
     "AWS Bedrock": "ai-provider/bedrock-sdk",
+    Ollama: "ai-provider/ollama-sdk",
+    OpenRouter: "ai-provider/openrouter",
   }[subject]!;
 }
 
@@ -158,6 +164,115 @@ describe("data flow to the newer AI providers", () => {
     expect(f.filter((x) => x.startsWith("ai_provider"))).toEqual([]);
   });
 
+  it("traces a prompt through an aliased AI SDK call and an aliased Bedrock command", () => {
+    const gt = `import { generateText as gt } from "ai";\nimport { openai } from "@ai-sdk/openai";\nexport function ask(question: string) {\n  return gt({ model: openai("gpt-4o"), prompt: question });\n}\n`;
+    expect(flowOf("@ai-sdk/openai", gt)).toEqual(["OpenAI|high|4"]);
+    const conv = `import { BedrockRuntimeClient, ConverseCommand as Conv } from "@aws-sdk/client-bedrock-runtime";\nconst client = new BedrockRuntimeClient({});\nexport function ask(note: string) {\n  return client.send(new Conv({ modelId: "m", messages: [{ role: "user", content: [{ text: note }] }] }));\n}\n`;
+    expect(flowOf("@aws-sdk/client-bedrock-runtime", conv)).toEqual(["AWS Bedrock|high|4"]);
+  });
+
+  it("traces other aliased shapes: a stream call, a quoted import name, and a mixed import list", () => {
+    const st = `import { streamText as st, generateText } from "ai";\nimport { anthropic } from "@ai-sdk/anthropic";\nexport const g = generateText;\nexport function ask(q: string) {\n  return st({ model: anthropic("m"), messages: [{ role: "user", content: q }] });\n}\n`;
+    expect(flowOf("@ai-sdk/anthropic", st)).toEqual(["Anthropic|high|5"]);
+    const quoted = `import { "generateText" as gen } from "ai";\nimport { openai } from "@ai-sdk/openai";\nexport function ask(q: string) {\n  return gen({ model: openai("m"), prompt: q });\n}\n`;
+    expect(flowOf("@ai-sdk/openai", quoted)).toEqual(["OpenAI|high|4"]);
+    const streamCmd = `import { ConverseStreamCommand as Stream } from "@aws-sdk/client-bedrock-runtime";\nimport { load } from "./x";\nconst note = load();\nexport const cmd = new Stream({ modelId: "m", messages: [{ role: "user", content: [{ text: note }] }] });\n`;
+    expect(flowOf("@aws-sdk/client-bedrock-runtime", streamCmd)).toEqual(["AWS Bedrock|medium|4"]);
+  });
+
+  it("does not take a local gt or Conv, or one imported from elsewhere, for an aliased SDK name", () => {
+    const localGt = `import { generateText } from "ai";\nimport { openai } from "@ai-sdk/openai";\nexport const g = generateText;\nfunction gt(x: unknown) { return x; }\nexport function ask(q: string) {\n  return gt({ model: openai("m"), prompt: q });\n}\n`;
+    expect(flowOf("@ai-sdk/openai", localGt)).toEqual([]);
+    const localConv = `import { BedrockRuntimeClient } from "@aws-sdk/client-bedrock-runtime";\nexport const c = new BedrockRuntimeClient({});\nclass Conv { constructor(readonly x: unknown) {} }\nexport function ask(t: string) {\n  return new Conv({ messages: [{ role: "user", content: [{ text: t }] }] });\n}\n`;
+    expect(flowOf("@aws-sdk/client-bedrock-runtime", localConv)).toEqual([]);
+    const elsewhere = `import { generateText as gt } from "./my-ai";\nimport { openai } from "@ai-sdk/openai";\nimport { ConverseCommand as Conv } from "./commands";\nimport { BedrockRuntimeClient } from "@aws-sdk/client-bedrock-runtime";\nexport const c = new BedrockRuntimeClient({});\nexport function ask(q: string) {\n  return [gt({ model: openai("m"), prompt: q }), new Conv({ messages: [{ role: "user", content: [{ text: q }] }] })];\n}\n`;
+    expect(evidenceOf({ "package.json": pkg(["@ai-sdk/openai", "@aws-sdk/client-bedrock-runtime"]), "src/ai.ts": elsewhere }).facts.filter((f) => f.kind === "data_flow")).toEqual([]);
+  });
+
+  it("does not take an un-aliased generateText or ConverseCommand for the SDK's unless it is imported from the SDK (#42)", () => {
+    const deps = pkg(["@ai-sdk/openai", "@aws-sdk/client-bedrock-runtime"]);
+    const flows = (files: Record<string, string>) => evidenceOf({ "package.json": deps, ...files }).facts.filter((f) => f.kind === "data_flow");
+    // The issue's reproduction: a local generateText, and a ConverseCommand imported from a project file.
+    const local = `import { openai } from "@ai-sdk/openai";\nimport { BedrockRuntimeClient } from "@aws-sdk/client-bedrock-runtime";\nimport { ConverseCommand } from "./commands";\nexport const client = new BedrockRuntimeClient({});\nfunction generateText(opts: { model: unknown; prompt: string }) { return opts; }\nexport function ask(question: string) {\n  return [\n    generateText({ model: openai("gpt-4o"), prompt: question }), new ConverseCommand({ messages: [{ role: "user", content: [{ text: question }] }] }),\n  ];\n}\n`;
+    const commands = `export class ConverseCommand { constructor(readonly input: unknown) {} }\n`;
+    expect(flows({ "src/local.ts": local, "src/commands.ts": commands })).toEqual([]);
+    // #43: an exported local generateText in a file that imports a provider.
+    const own = `import { openai } from "@ai-sdk/openai";\nexport const model = openai("gpt-4o");\nexport function generateText(opts: { prompt: string }) {\n  return opts.prompt.toUpperCase();\n}\nexport function ask(question: string) {\n  return generateText({ prompt: question });\n}\n`;
+    expect(flowOf("@ai-sdk/openai", own)).toEqual([]);
+    // Each name defined locally on its own, as a const and as a class.
+    expect(flowOf("@ai-sdk/openai", `import { openai } from "@ai-sdk/openai";\nexport const m = openai("m");\nconst streamText = (x: unknown) => x;\nexport const ask = (q: string) => streamText({ prompt: q });\n`)).toEqual([]);
+    expect(flowOf("@aws-sdk/client-bedrock-runtime", `import { BedrockRuntimeClient } from "@aws-sdk/client-bedrock-runtime";\nexport const c = new BedrockRuntimeClient({});\nclass ConverseCommand { constructor(readonly x: unknown) {} }\nexport const ask = (t: string) => new ConverseCommand({ messages: [{ role: "user", content: [{ text: t }] }] });\n`)).toEqual([]);
+    // Imported un-aliased from a project module, or not imported at all.
+    expect(flowOf("@ai-sdk/openai", `import { openai } from "@ai-sdk/openai";\nimport { generateText, embed } from "./my-ai";\nexport const m = openai("m");\nexport const ask = (q: string) => [generateText({ prompt: q }), embed({ input: q })];\n`)).toEqual([]);
+    expect(flowOf("@ai-sdk/openai", `import { openai } from "@ai-sdk/openai";\nexport const m = openai("m");\ndeclare const generateObject: (x: unknown) => unknown;\nexport const ask = (q: string) => generateObject({ prompt: q });\n`)).toEqual([]);
+    expect(flowOf("@ai-sdk/openai", `const { openai } = require("@ai-sdk/openai");\nconst { generateText } = require("./my-ai");\nexports.m = openai("m");\nexports.ask = (q) => generateText({ prompt: q });\n`)).toEqual([]);
+    // Imported from the SDK, then re-bound by the function around the call.
+    expect(flowOf("@ai-sdk/openai", `import { generateText } from "ai";\nimport { openai } from "@ai-sdk/openai";\nexport const m = openai("m");\nexport function ask(q: string) {\n  const generateText = (x: unknown) => x;\n  return generateText({ prompt: q });\n}\n`)).toEqual([]);
+    expect(flowOf("@aws-sdk/client-bedrock-runtime", `import { ConverseCommand } from "@aws-sdk/client-bedrock-runtime";\nexport function ask(ConverseCommand: new (x: unknown) => unknown, t: string) {\n  return new ConverseCommand({ messages: [{ role: "user", content: [{ text: t }] }] });\n}\n`)).toEqual([]);
+  });
+
+  it("still reads un-aliased generateText and ConverseCommand imported from the SDK, beside a local helper import", () => {
+    const helper = `import { generateText } from "ai";\nimport { openai } from "@ai-sdk/openai";\nimport { framed } from "./prompts";\nexport function ask(question: string) {\n  return generateText({ model: openai("gpt-4o"), prompt: framed(question), system: question });\n}\n`;
+    expect(flowOf("@ai-sdk/openai", helper)).toEqual(["OpenAI|high|5"]);
+    const conv = `import { BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-runtime";\nimport { load } from "./store";\nconst client = new BedrockRuntimeClient({});\nexport function ask(note: string) {\n  return client.send(new ConverseCommand({ modelId: "m", messages: [{ role: "user", content: [{ text: note }] }], system: [{ text: load() }] }));\n}\n`;
+    expect(flowOf("@aws-sdk/client-bedrock-runtime", conv)).toEqual(["AWS Bedrock|high|5"]);
+    // Every AI SDK function, each called bare.
+    for (const fn of ["generateText", "streamText", "generateObject", "streamObject", "embed", "embedMany"]) {
+      const code = `import { ${fn} } from "ai";\nimport { openai } from "@ai-sdk/openai";\nexport function ask(q: string) {\n  return ${fn}({ model: openai("m"), prompt: q });\n}\n`;
+      expect(flowOf("@ai-sdk/openai", code), fn).toEqual(["OpenAI|high|4"]);
+    }
+    // A command from the AI SDK's Bedrock package, and CommonJS destructuring from the SDK.
+    expect(flowOf("@aws-sdk/client-bedrock-runtime", `import { ConverseStreamCommand } from "@aws-sdk/client-bedrock-runtime";\nexport const ask = (t: string) => new ConverseStreamCommand({ modelId: "m", messages: [{ role: "user", content: [{ text: t }] }] });\n`)).toEqual(["AWS Bedrock|high|2"]);
+    const cjs = `const { generateText } = require("ai");\nconst { openai } = require("@ai-sdk/openai");\nexports.ask = function ask(question) {\n  return generateText({ model: openai("gpt-4o"), prompt: question });\n};\n`;
+    expect(flowOf("@ai-sdk/openai", cjs)).toEqual(["OpenAI|high|4"]);
+    const cjsConv = `const { BedrockRuntimeClient, ConverseCommand } = require("@aws-sdk/client-bedrock-runtime");\nconst client = new BedrockRuntimeClient({});\nexports.ask = (t) => client.send(new ConverseCommand({ modelId: "m", messages: [{ role: "user", content: [{ text: t }] }] }));\n`;
+    expect(flowOf("@aws-sdk/client-bedrock-runtime", cjsConv)).toEqual(["AWS Bedrock|high|3"]);
+    // Destructured from a dynamic import of the SDK, and the same from a project module (not the SDK's).
+    const dyn = `import { openai } from "@ai-sdk/openai";\nexport async function ask(question: string) {\n  const { generateText } = await import("ai");\n  return generateText({ model: openai("gpt-4o"), prompt: question });\n}\n`;
+    expect(flowOf("@ai-sdk/openai", dyn)).toEqual(["OpenAI|high|4"]);
+    expect(flowOf("@ai-sdk/openai", dyn.replace('import("ai")', 'import("./my-ai")'))).toEqual([]);
+  });
+
+  it("does not resolve an alias where a function or block re-binds the same name", () => {
+    // The gatekeeper's case: the alias is imported, then shadowed by a local const inside a function.
+    const constGt = `import { generateText as gt } from "ai";\nimport { openai } from "@ai-sdk/openai";\nexport const m = openai("m");\nexport function ask(q: string) {\n  const gt = (x: unknown) => x;\n  return gt({ prompt: q });\n}\n`;
+    expect(flowOf("@ai-sdk/openai", constGt)).toEqual([]);
+    const classConv = `import { BedrockRuntimeClient, ConverseCommand as Conv } from "@aws-sdk/client-bedrock-runtime";\nexport const c = new BedrockRuntimeClient({});\nexport function ask(t: string) {\n  class Conv { constructor(readonly x: unknown) {} }\n  return new Conv({ messages: [{ role: "user", content: [{ text: t }] }] });\n}\n`;
+    expect(flowOf("@aws-sdk/client-bedrock-runtime", classConv)).toEqual([]);
+    const shadows: string[] = [
+      // a parameter
+      `export function ask(gt: (x: unknown) => unknown, q: string) {\n  return gt({ prompt: q });\n}\n`,
+      // a destructured parameter of an arrow function
+      `export const ask = ({ gt }: { gt: (x: unknown) => unknown }, q: string) => gt({ prompt: q });\n`,
+      // a var in a nested block, hoisted to the function
+      `export function ask(q: string) {\n  if (q) { var gt = (x: unknown) => x; }\n  return gt!({ prompt: q });\n}\n`,
+      // a function declared in a block
+      `export function ask(q: string) {\n  {\n    function gt(x: unknown) { return x; }\n    return gt({ prompt: q });\n  }\n}\n`,
+      // a catch parameter
+      `export function ask(q: string) {\n  try { return null; } catch (gt: any) { return gt({ prompt: q }); }\n}\n`,
+      // a for-of binding
+      `export function ask(q: string, fns: Array<(x: unknown) => unknown>) {\n  for (const gt of fns) gt({ prompt: q });\n}\n`,
+      // a named function expression calling itself
+      `export const ask = function gt(q: string): unknown {\n  return gt({ prompt: q } as never);\n};\n`,
+    ];
+    for (const body of shadows) {
+      const code = `import { generateText as gt } from "ai";\nimport { openai } from "@ai-sdk/openai";\nexport const m = openai("m");\n${body}`;
+      expect(flowOf("@ai-sdk/openai", code), body).toEqual([]);
+    }
+  });
+
+  it("still resolves an alias outside the scope that re-binds it", () => {
+    const code = `import { generateText as gt } from "ai";\nimport { openai } from "@ai-sdk/openai";\nexport function other() {\n  const gt = (x: unknown) => x;\n  return gt({ prompt: "fixed" });\n}\nexport function ask(q: string) {\n  return gt({ model: openai("m"), prompt: q });\n}\n`;
+    expect(flowOf("@ai-sdk/openai", code)).toEqual(["OpenAI|high|8"]);
+    const conv = `import { ConverseCommand as Conv } from "@aws-sdk/client-bedrock-runtime";\nexport function other(t: string) {\n  { class Conv { constructor(readonly x: unknown) {} } return new Conv(t); }\n}\nexport function ask(t: string) {\n  return new Conv({ modelId: "m", messages: [{ role: "user", content: [{ text: t }] }] });\n}\n`;
+    expect(flowOf("@aws-sdk/client-bedrock-runtime", conv)).toEqual(["AWS Bedrock|high|6"]);
+  });
+
+  it("does not read an alias written only in a comment or a string", () => {
+    const code = `// import { generateText as gt } from "ai";\n/* import { ConverseCommand as Conv } from "@aws-sdk/client-bedrock-runtime"; */\nimport { openai } from "@ai-sdk/openai";\nimport { BedrockRuntimeClient } from "@aws-sdk/client-bedrock-runtime";\nimport { gt, Conv } from "./helpers";\nexport const how = 'import { generateText as gt } from "ai"';\nexport const c = new BedrockRuntimeClient({});\nexport function ask(q: string) {\n  return [gt({ model: openai("m"), prompt: q }), new Conv({ messages: [{ role: "user", content: [{ text: q }] }] })];\n}\n`;
+    expect(evidenceOf({ "package.json": pkg(["@ai-sdk/openai", "@aws-sdk/client-bedrock-runtime"]), "src/ai.ts": code }).facts.filter((f) => f.kind === "data_flow")).toEqual([]);
+  });
+
   it("does not take a local function called chat for Cohere's client method", () => {
     const code = `import { CohereClientV2 } from "cohere-ai";\nexport const c = new CohereClientV2({});\nfunction chat(x: unknown) { return x; }\nexport function ask(text: string) {\n  return chat({ messages: [{ role: "user", content: text }] });\n}\n`;
     expect(flowOf("cohere-ai", code)).toEqual([]);
@@ -188,6 +303,162 @@ describe("data flow to AI providers", () => {
   it("ignores a prompt that is a fixed string", () => {
     const f = flow({ "ai.ts": `${head}export const r = client.chat.completions.create({ model: "m", messages: [{ role: "user", content: "Say hello." }] });\n` });
     expect(f).toBeUndefined();
+  });
+
+  describe("structured-output and image calls", () => {
+    const flowAt = (body: string) => {
+      const f = flow({ "ai.ts": `${head}export function ask(userText: string) {\n  return ${body};\n}\n` });
+      return f ? { subject: f.subject, confidence: f.confidence, line: f.locations[0]?.line } : undefined;
+    };
+    const high = { subject: "OpenAI", confidence: "high", line: 4 };
+
+    it("flags a function parameter sent through responses.parse", () => {
+      expect(flowAt(`client.responses.parse({ model: "m", input: [{ role: "user", content: userText }] })`)).toEqual(high);
+    });
+
+    it("flags a function parameter sent through chat.completions.parse", () => {
+      expect(flowAt(`client.chat.completions.parse({ model: "m", messages: [{ role: "user", content: userText }] })`)).toEqual(high);
+    });
+
+    it("flags a function parameter sent through beta.chat.completions.parse", () => {
+      expect(flowAt(`client.beta.chat.completions.parse({ model: "m", messages: [{ role: "user", content: userText }] })`)).toEqual(high);
+    });
+
+    it("flags a function parameter sent through images.generate", () => {
+      expect(flowAt(`client.images.generate({ model: "m", prompt: userText })`)).toEqual(high);
+    });
+
+    it("flags a function parameter sent through images.edit", () => {
+      expect(flowAt(`client.images.edit({ model: "m", image: "in.png", prompt: \`Make it brighter: \${userText}\` })`)).toEqual(high);
+    });
+
+    it("ignores images.generate with a fixed prompt", () => {
+      expect(flowAt(`client.images.generate({ model: "m", prompt: "a cat" })`)).toBeUndefined();
+    });
+
+    it("ignores responses.parse with a fixed input", () => {
+      expect(flowAt(`client.responses.parse({ model: "m", input: "Suggest a name for a notebook." })`)).toBeUndefined();
+      expect(flowAt(`client.responses.parse({ model: "m", input: [{ role: "user", content: "Suggest a name." }] })`)).toBeUndefined();
+    });
+
+    it("ignores images.edit and chat.completions.parse with fixed prompts", () => {
+      expect(flowAt(`client.images.edit({ model: "m", image: "in.png", prompt: "Make it brighter." })`)).toBeUndefined();
+      expect(flowAt(`client.chat.completions.parse({ model: "m", messages: [{ role: "user", content: "Say hello." }] })`)).toBeUndefined();
+    });
+
+    it("does not take a parse or generate call on an unrelated object for a model call", () => {
+      expect(flowAt(`[JSON.parse(userText), schema.parse(userText), images.generate(userText)]`)).toBeUndefined();
+    });
+
+    // The SDK is always called through a client (`client.images.generate`), so a bare
+    // `images.generate` or `responses.parse` is the project's own object, even with a content key.
+    it("does not take the project's own images module for OpenAI's images API", () => {
+      const f = flow({
+        "thumbs.ts": `${head}import * as images from "./image-store";\nexport async function thumb(userCaption: string) {\n  await client.responses.create({ model: "m", input: "Say hello." });\n  return images.generate({ prompt: userCaption, width: 128 });\n}\n`,
+      });
+      expect(f).toBeUndefined();
+    });
+
+    it("does not take a schema called responses for OpenAI's responses API", () => {
+      const f = flow({
+        "survey.ts": `${head}import { z } from "zod";\nconst responses = z.object({ input: z.string() });\nexport async function save(body: string) {\n  const parsed = responses.parse({ input: body });\n  await client.chat.completions.parse({ model: "m", messages: [{ role: "user", content: "Say hello." }] });\n  return parsed;\n}\n`,
+      });
+      expect(f).toBeUndefined();
+    });
+
+    it("still flags an image edit split over several lines on a client", () => {
+      const f = flow({
+        "server.ts": `${head}export function edit(req: { body: { image: string; instructions: string } }) {\n  return client\n    .images\n    .edit({ image: req.body.image, prompt: req.body.instructions });\n}\n`,
+      });
+      expect(f ? { confidence: f.confidence, line: f.locations[0]?.line } : undefined).toEqual({ confidence: "high", line: 4 });
+    });
+  });
+
+  describe("a prompt passed positionally to Gemini's generateContent", () => {
+    const gHead = `import { GoogleGenerativeAI } from "@google/generative-ai";\nconst genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY ?? "");\nconst model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });\n`;
+    const flows = (files: Record<string, string>, deps = ["@google/generative-ai"]) =>
+      evidenceOf({ "package.json": pkg(deps), ...files })
+        .facts.filter((f) => f.kind === "data_flow")
+        .map((f) => `${f.subject}|${f.confidence}|${f.locations.map((l) => `${l.file}:${l.line}`).join(",")}`);
+    const callIn = (body: string, before = "") => flows({ "src/ai.ts": `${gHead}${before}export async function ask(note: string, image: { inlineData: { data: string; mimeType: string } }) {\n  return ${body};\n}\n` });
+
+    it("flags the issue's reproduction: a template literal built from a parameter, at the call line", () => {
+      const code = `import { GoogleGenerativeAI } from "@google/generative-ai";\n\nconst genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY ?? "");\n\nexport async function summarise(note: string): Promise<string> {\n  const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });\n  const result = await model.generateContent(\`Summarise this note: \${note}\`);\n  return result.response.text();\n}\n`;
+      const facts = evidenceOf({ "package.json": pkg(["@google/generative-ai", "express"]), "src/summarise.ts": code }).facts.filter((f) => f.kind === "data_flow");
+      expect(facts.map((f) => ({ subject: f.subject, confidence: f.confidence, claim: f.claim, locations: f.locations }))).toEqual([
+        {
+          subject: "Google AI",
+          confidence: "high",
+          claim: "Text taken from a request or function input is included in prompts sent to Google AI.",
+          locations: [{ file: "src/summarise.ts", line: 7 }],
+        },
+      ]);
+    });
+
+    it("flags a parameter passed as the whole prompt", () => {
+      expect(callIn("model.generateContent(note)")).toEqual(["Google AI|high|src/ai.ts:5"]);
+    });
+
+    it("flags generateContentStream the same way", () => {
+      expect(callIn("model.generateContentStream(`Reply to: ${note}`)")).toEqual(["Google AI|high|src/ai.ts:5"]);
+    });
+
+    it("flags a prompt joined with + and an array of parts", () => {
+      expect(callIn(`model.generateContent("Summarise: " + note)`)).toEqual(["Google AI|high|src/ai.ts:5"]);
+      expect(callIn(`model.generateContent(["Describe this image.", image])`)).toEqual(["Google AI|high|src/ai.ts:5"]);
+    });
+
+    it("flags a request value passed positionally", () => {
+      const code = `${gHead}export async function POST(req: Request) {\n  const body = await req.json();\n  return model.generateContent(\`Answer: \${body.text}\`);\n}\n`;
+      expect(flows({ "app/api/ask/route.ts": code })).toEqual(["Google AI|high|app/api/ask/route.ts:6"]);
+    });
+
+    it("gives medium when the positional prompt's source isn't clear", () => {
+      expect(callIn("model.generateContent(STYLE_GUIDE)", `import { STYLE_GUIDE } from "./prompts";\n`)).toEqual(["Google AI|medium|src/ai.ts:6"]);
+    });
+
+    it("ignores a fixed string, and a template with no expressions (decoys)", () => {
+      expect(callIn(`model.generateContent("ping")`)).toEqual([]);
+      expect(callIn("model.generateContent(`ping`)")).toEqual([]);
+      expect(callIn("model.generateContentStream('Say hello.')")).toEqual([]);
+      expect(callIn(`model.generateContent("Say " + "hello.")`)).toEqual([]);
+    });
+
+    it("does not read a local generateContent helper in a file that imports no provider (near-miss)", () => {
+      const helper = `export function generateContent(x: string) {\n  return x.trim();\n}\nexport function tidy(note: string) {\n  return generateContent(note);\n}\nexport const page = { generateContent: (x: string) => x };\nexport const out = (note: string) => page.generateContent(note);\n`;
+      expect(flows({ "src/ai.ts": `${gHead}export const ping = () => model.generateContent("ping");\n`, "src/text.ts": helper })).toEqual([]);
+    });
+
+    it("does not read generateContent(x) positionally in a file that imports another provider but not Google's SDK (near-miss)", () => {
+      const seo = `import OpenAI from "openai";\nconst openai = new OpenAI();\nconst cms = { generateContent: (slug: string) => slug };\n\nexport async function tagline() {\n  const r = await openai.chat.completions.create({ model: "gpt-4o-mini", messages: [{ role: "user", content: "Write a tagline." }] });\n  return r.choices[0]?.message.content;\n}\n\nexport async function page(slug: string) {\n  return cms.generateContent(slug);\n}\n`;
+      expect(flows({ "src/seo.ts": seo }, ["openai"])).toEqual([]);
+      expect(flows({ "src/seo.ts": seo.replace("cms.generateContent(slug)", "cms.generateContentStream(`Page: ${slug}`)") }, ["openai"])).toEqual([]);
+      // @ai-sdk/google is the Vercel AI SDK's provider, not Google's own SDK, so it does not turn the read on either.
+      const vercel = `import { google } from "@ai-sdk/google";\nexport const m = google("gemini-2.5-flash");\nconst cms = { generateContent: (slug: string) => slug };\nexport const page = (slug: string) => cms.generateContent(slug);\n`;
+      expect(flows({ "src/seo.ts": vercel }, ["@ai-sdk/google"])).toEqual([]);
+    });
+
+    it("reads the positional prompt with either Google SDK, also next to another provider's import", () => {
+      const both = `import OpenAI from "openai";\nimport { GoogleGenAI } from "@google/genai";\nconst ai = new GoogleGenAI({});\nexport const o = new OpenAI();\nexport function ask(note: string) {\n  return ai.models.generateContentStream(note);\n}\n`;
+      expect(flows({ "src/ai.ts": both }, ["openai", "@google/genai"]).sort()).toEqual(["Google AI|high|src/ai.ts:6", "OpenAI|high|src/ai.ts:6"]);
+    });
+
+    it("does not read a bare generateContent(x) call positionally, even in a file that imports the SDK", () => {
+      expect(callIn("generateContent(note)", `const generateContent = (x: string) => x;\n`)).toEqual([]);
+    });
+
+    it("still reads the object form, and leaves the object form's fixed text alone", () => {
+      const newSdk = `import { GoogleGenAI } from "@google/genai";\nconst ai = new GoogleGenAI({});\nexport function ask(note: string) {\n  return ai.models.generateContent({ model: "gemini-2.5-flash", contents: note });\n}\n`;
+      expect(flows({ "src/ai.ts": newSdk }, ["@google/genai"])).toEqual(["Google AI|high|src/ai.ts:4"]);
+      expect(flows({ "src/ai.ts": newSdk.replace("contents: note", `contents: "ping"`) }, ["@google/genai"])).toEqual([]);
+    });
+
+    // Other SDKs take an options object, so a variable there is not itself the prompt: reading it
+    // positionally would report fixed options as variable content. That shape is left as it was.
+    it("does not read a positional options variable for other providers' calls", () => {
+      const code = `${head}const params = { model: "m", messages: [{ role: "user" as const, content: "Say hello." }] };\nexport const r = client.chat.completions.create(params);\n`;
+      expect(flow({ "ai.ts": code })).toBeUndefined();
+    });
   });
 });
 
@@ -574,5 +845,83 @@ describe("unknowns", () => {
   it("asks about hosting for a project with no backend signals", () => {
     const e = evidenceOf({ "index.html": "<p>hi</p>" });
     expect(e.unknowns.map((u) => u.id)).toEqual(["UQ-hosting-location"]);
+  });
+});
+
+describe("local models and routers", () => {
+  const flowOf = (dep: string, code: string) => {
+    const facts = evidenceOf({ "package.json": pkg([dep]), "src/ai.ts": code }).facts.filter((f) => f.kind === "data_flow");
+    return facts.map((f) => `${f.subject}|${f.confidence}|${f.locations?.[0]?.line}`);
+  };
+  // The issue's example: request text passed to `ollama.chat`.
+  const ollamaChat = `import ollama from "ollama";\nexport async function summarise(req: Request) {\n  const body = await req.json();\n  return ollama.chat({ model: "llama3", messages: [{ role: "user", content: body.text }] });\n}\n`;
+
+  it("reports Ollama at its import line, without claiming the data stays on the machine", () => {
+    const e = evidenceOf({ "package.json": pkg(["ollama"]), "app/api/summarise/route.ts": `// summaries\n${ollamaChat}` });
+    const f = e.facts.find((x) => x.detector === "ai-provider/ollama-sdk");
+    expect(f?.subject).toBe("Ollama");
+    expect(f?.locations).toEqual([{ file: "app/api/summarise/route.ts", line: 2 }]);
+    expect(f?.attributes).toMatchObject({ sdk: "ollama", runsOn: "server", model: "llama3" });
+    expect(f?.claim).toBe("The app uses the Ollama client library from server code. The scan doesn't read where the Ollama server it talks to runs: it can be this machine or another one.");
+    for (const fact of e.facts.filter((x) => x.subject === "Ollama")) expect(fact.claim).not.toMatch(/\blocal\b|stays|never leaves|not a (third party|subprocessor)/i);
+  });
+
+  it("traces request text into ollama.chat and ollama.generate, and through a client instance", () => {
+    expect(flowOf("ollama", ollamaChat)).toEqual(["Ollama|high|4"]);
+    const generate = `import ollama from "ollama";\nexport function draft(note: string) {\n  return ollama.generate({ model: "llama3", prompt: \`Draft a reply to: \${note}\` });\n}\n`;
+    expect(flowOf("ollama", generate)).toEqual(["Ollama|high|3"]);
+    const client = `import { Ollama } from "ollama";\nconst client = new Ollama({ host: process.env.OLLAMA_HOST });\nexport function ask(q: string) {\n  return client.chat({ model: "m", messages: [{ role: "user", content: q }] });\n}\n`;
+    expect(flowOf("ollama", client)).toEqual(["Ollama|high|4"]);
+    const fixed = `import ollama from "ollama";\nexport const r = ollama.generate({ model: "m", prompt: "Say hello." });\n`;
+    expect(flowOf("ollama", fixed)).toEqual([]);
+  });
+
+  it("reads bare chat and generate calls as Ollama's only in a file that imports Ollama", () => {
+    const openai = `import OpenAI from "openai";\nconst bot = new OpenAI();\nexport function ask(text: string) {\n  return [bot.generate({ prompt: text }), bot.chat({ messages: [{ role: "user", content: text }] })];\n}\n`;
+    expect(flowOf("openai", openai)).toEqual([]);
+    const localFn = `import ollama from "ollama";\nexport const o = ollama;\nfunction generate(x: unknown) { return x; }\nexport function ask(q: string) {\n  return generate({ prompt: q });\n}\n`;
+    expect(flowOf("ollama", localFn)).toEqual([]);
+  });
+
+  it("traces request text through OpenRouter's chat.send and through its AI SDK provider", () => {
+    const send = `import { OpenRouter } from "@openrouter/sdk";\nconst openRouter = new OpenRouter();\nexport function ask(q: string) {\n  return openRouter.chat.send({ chatRequest: { model: "openai/gpt-4o", messages: [{ role: "user", content: q }] } });\n}\n`;
+    expect(flowOf("@openrouter/sdk", send)).toEqual(["OpenRouter|high|4"]);
+    const viaAiSdk = `import { generateText } from "ai";\nimport { openrouter } from "@openrouter/ai-sdk-provider";\nexport function ask(question: string) {\n  return generateText({ model: openrouter("anthropic/claude-3.5-sonnet"), prompt: question });\n}\n`;
+    const e = evidenceOf({ "package.json": pkg(["ai", "@openrouter/ai-sdk-provider"]), "src/ai.ts": viaAiSdk });
+    expect(e.facts.filter((f) => f.kind === "ai_provider").map((f) => f.subject)).toEqual(["OpenRouter"]);
+    expect(e.facts.filter((f) => f.kind === "data_flow").map((f) => `${f.subject}|${f.confidence}`)).toEqual(["OpenRouter|high"]);
+  });
+
+  it("says OpenRouter forwards to vendors the scan doesn't identify", () => {
+    const e = evidenceOf({ "package.json": pkg(["@openrouter/sdk"]), "src/ai.ts": `import { OpenRouter } from "@openrouter/sdk";\nexport const c = new OpenRouter();\n` });
+    expect(e.facts.find((f) => f.detector === "ai-provider/openrouter")?.claim).toBe(
+      "The app uses the OpenRouter SDK from server code. OpenRouter forwards requests to model vendors chosen by model name and its routing settings, which the scan doesn't identify.",
+    );
+  });
+
+  it("asks where the Ollama server runs, and which vendors a router sends to", () => {
+    const ollama = evidenceOf({ "package.json": pkg(["ollama"]), "src/ai.ts": `import ollama from "ollama";\nexport const c = ollama;\n` });
+    expect(ollama.unknowns.map((u) => u.id)).toEqual(["UQ-ollama-data-use", "UQ-ollama-server-location"]);
+    const where = ollama.unknowns.find((u) => u.id === "UQ-ollama-server-location")!;
+    expect(where.question).toBe("Where does the Ollama server that this code calls run (on the same machine, on a server you run, or at a hosting provider), and who operates it?");
+    expect(where.relatedFacts).toEqual(ollama.facts.filter((f) => f.subject === "Ollama").map((f) => f.id));
+    const router = evidenceOf({ "package.json": pkg(["@openrouter/sdk"]), "src/ai.ts": `import { OpenRouter } from "@openrouter/sdk";\nexport const c = new OpenRouter();\n` });
+    expect(router.unknowns.map((u) => u.id)).toEqual(["UQ-openrouter-data-use", "UQ-openrouter-routed-vendors"]);
+    expect(router.unknowns.find((u) => u.id === "UQ-openrouter-routed-vendors")?.question).toBe("Which model vendors does OpenRouter route this app's requests to?");
+  });
+
+  it("raises neither question for a provider that is not a local model or a router", () => {
+    const e = evidenceOf({ "package.json": pkg(["openai"]), "src/ai.ts": `import OpenAI from "openai";\nexport const c = new OpenAI();\n` });
+    expect(e.unknowns.map((u) => u.id)).toEqual(["UQ-openai-data-use"]);
+  });
+
+  it("does not report Ollama from a README, a comment, a string or a test that imports it", () => {
+    const f = factsOf({
+      "package.json": pkg(["ollama", "@openrouter/sdk"]),
+      "README.md": "We may run models with `import ollama from \"ollama\"` one day.\n",
+      "src/options.ts": `// import ollama from "ollama";\nexport const RUNTIMES = ["ollama", "@openrouter/sdk"];\nexport const note = 'ollama.chat({ messages })';\n`,
+      "src/ai.test.ts": ollamaChat,
+    });
+    expect(f.filter((x) => x.startsWith("ai_provider") || x.startsWith("data_flow"))).toEqual([]);
   });
 });

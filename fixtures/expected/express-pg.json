@@ -110,6 +110,29 @@
       "confidence": "high"
     },
     {
+      "kind": "ai_provider",
+      "subject": "Google AI",
+      "detector": "ai-provider/google-sdk",
+      "key": "src/models/gemini-answer.ts",
+      "files": [
+        "src/models/gemini-answer.ts",
+        "src/models/gemini-outline.ts",
+        "src/models/gemini-warmup.ts"
+      ],
+      "confidence": "high"
+    },
+    {
+      "kind": "data_flow",
+      "subject": "Google AI",
+      "detector": "data-flow/ai-request-payload",
+      "key": "src/models/gemini-answer.ts",
+      "files": [
+        "src/models/gemini-answer.ts",
+        "src/models/gemini-outline.ts"
+      ],
+      "confidence": "high"
+    },
+    {
       "kind": "data_store",
       "subject": "PostgreSQL",
       "detector": "data-store/postgres",
@@ -168,14 +191,59 @@
         "src/ai.ts"
       ],
       "confidence": "medium"
+    },
+    {
+      "kind": "ai_provider",
+      "subject": "Ollama",
+      "detector": "ai-provider/ollama-sdk",
+      "key": "src/models/ollama.ts",
+      "files": [
+        "src/models/ollama.ts"
+      ],
+      "confidence": "high"
+    },
+    {
+      "kind": "data_flow",
+      "subject": "Ollama",
+      "detector": "data-flow/ai-request-payload",
+      "key": "src/models/ollama.ts",
+      "files": [
+        "src/models/ollama.ts"
+      ],
+      "confidence": "high"
+    },
+    {
+      "kind": "ai_provider",
+      "subject": "OpenRouter",
+      "detector": "ai-provider/openrouter",
+      "key": "src/models/openrouter.ts",
+      "files": [
+        "src/models/openrouter.ts"
+      ],
+      "confidence": "high"
+    },
+    {
+      "kind": "data_flow",
+      "subject": "OpenRouter",
+      "detector": "data-flow/ai-request-payload",
+      "key": "src/models/openrouter.ts",
+      "files": [
+        "src/models/openrouter.ts"
+      ],
+      "confidence": "high"
     }
   ],
   "unknowns": [
     "anthropic-data-use",
     "aws-bedrock-data-use",
     "cohere-data-use",
+    "google-ai-data-use",
     "groq-data-use",
     "mistral-data-use",
+    "ollama-data-use",
+    "ollama-server-location",
+    "openrouter-data-use",
+    "openrouter-routed-vendors",
     "postgresql-hosting",
     "retention-deletion"
   ],

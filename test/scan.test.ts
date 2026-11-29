@@ -11,7 +11,7 @@ cleanupProjects();
 
 const ROOT = resolve(__dirname, "../fixtures");
 const NOW = new Date("2026-11-11T11:30:00Z");
-const names = ["notes-saas", "express-pg", "static-site", "fastapi-rag", "next-prisma", "hono-drizzle", "sqlalchemy-postgres"];
+const names = ["notes-saas", "express-pg", "static-site", "fastapi-rag", "next-prisma", "hono-drizzle", "django-pg", "sqlalchemy-postgres"];
 
 describe.each(names)("scanning the %s fixture", (name) => {
   const key = AnswerKey.parse(JSON.parse(readFileSync(join(ROOT, "expected", `${name}.json`), "utf8")));
@@ -41,6 +41,50 @@ describe.each(names)("scanning the %s fixture", (name) => {
     const { scan: s } = run().evidence;
     expect(s.detectorsRun.length).toBeGreaterThan(0);
     expect(s.detectorsSkipped.every((x) => x.reason.length > 0)).toBe(true);
+  });
+});
+
+describe("OpenAI prompts in the notes-saas fixture", () => {
+  // Facts with the same claim merge into one, so the answer key alone can't tell which calls a
+  // data-flow fact points to. Pin the locations: the fixed-prompt calls in lib/sample-content.ts are a decoy.
+  const flows = () => scan({ root: join(ROOT, "apps", "notes-saas"), now: NOW }).evidence.facts.filter((f) => f.kind === "data_flow");
+
+  it("points at each call that sends user text, at the call line, with high confidence", () => {
+    expect(flows().map((f) => ({ subject: f.subject, confidence: f.confidence, locations: f.locations }))).toEqual([
+      {
+        subject: "OpenAI",
+        confidence: "high",
+        locations: [
+          { file: "app/api/summarise/route.ts", line: 8 },
+          { file: "lib/cover-image.ts", line: 7 },
+          { file: "lib/note-tags.ts", line: 8 },
+        ],
+      },
+    ]);
+  });
+
+  it("does not report the fixed-prompt images.generate and responses.parse calls", () => {
+    expect(flows().flatMap((f) => f.locations).filter((l) => l.file === "lib/sample-content.ts")).toEqual([]);
+  });
+});
+
+describe("Gemini prompts passed positionally", () => {
+  // The answer key can't hold a per-file decoy for a subject that also has a real flow, so these pin
+  // the locations: the fixed-text calls in src/models/gemini-warmup.ts and app/warmup.py are decoys.
+  const flows = (name: string) =>
+    scan({ root: join(ROOT, "apps", name), now: NOW })
+      .evidence.facts.filter((f) => f.kind === "data_flow" && f.subject === "Google AI")
+      .map((f) => ({ confidence: f.confidence, claim: f.claim, locations: f.locations }));
+  const claim = "Text taken from a request or function input is included in prompts sent to Google AI.";
+
+  it("points at the generateContent and generateContentStream calls that send user text, not the fixed-text warm-up", () => {
+    expect(flows("express-pg")).toEqual([
+      { confidence: "high", claim, locations: [{ file: "src/models/gemini-answer.ts", line: 7 }, { file: "src/models/gemini-outline.ts", line: 7 }] },
+    ]);
+  });
+
+  it("points at the Python generate_content call that sends user text, not the fixed-text warm-up", () => {
+    expect(flows("fastapi-rag")).toEqual([{ confidence: "high", claim, locations: [{ file: "app/summarise.py", line: 7 }] }]);
   });
 });
 
