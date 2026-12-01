@@ -389,4 +389,18 @@ describe("python sqlite3", () => {
     expect(s.map((f) => `${f.subject}|${f.detector}`)).toEqual(["SQLite|data-store/sqlite"]);
     expect(s[0]!.locations).toEqual([{ file: "app/cache.py", line: 1 }, { file: "site/settings.py", line: 1 }]);
   });
+
+  it("keeps SQLAlchemy's generic fact next to a bare sqlite3 import in a script", () => {
+    const e = evidenceOf({
+      "requirements.txt": "sqlalchemy\npsycopg\n",
+      "app/db.py": 'import os\nfrom sqlalchemy import create_engine\n\nengine = create_engine(os.environ["DATABASE_URL"])\n',
+      "scripts/import_legacy.py": 'import sqlite3\n\n\ndef read_old(path):\n    return sqlite3.connect(path).execute("SELECT * FROM notes").fetchall()\n',
+    });
+    const s = e.facts.filter((f) => f.kind === "data_store" && f.claimType !== "not-found");
+    expect(s.map((f) => `${f.subject}|${f.detector}|${JSON.stringify(f.locations)}`)).toEqual([
+      'SQL database (SQLAlchemy)|data-store/sqlalchemy|[{"file":"app/db.py","line":2}]',
+      'SQLite|data-store/sqlite|[{"file":"scripts/import_legacy.py","line":1}]',
+    ]);
+    expect(e.unknowns.map((u) => u.id)).toEqual(["UQ-retention-deletion", "UQ-sql-database-hosting", "UQ-sqlite-hosting"]);
+  });
 });

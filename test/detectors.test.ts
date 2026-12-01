@@ -815,10 +815,57 @@ describe("SQLite, TypeORM, Knex and Sequelize", () => {
   it.each([
     ["typeorm", "pg", `import pg from "pg";\nexport const p = pg;\n`, "PostgreSQL|data-store/postgres|postgres|high"],
     ["knex", "mysql2", `import mysql from "mysql2";\nexport const m = mysql;\n`, "MySQL|data-store/mysql|mysql|high"],
-    ["sequelize", "sqlite3", `import sqlite3 from "sqlite3";\nexport const s = sqlite3;\n`, "SQLite|data-store/sqlite|sqlite|high"],
   ])("reports only the specific engine when %s sits on %s", (orm, driver, driverCode, expected) => {
     const s = summary({ "package.json": pkg([orm, driver]), "src/orm.ts": `import * as orm from "${orm}";\nexport const o = orm;\n`, "src/driver.ts": driverCode });
     expect(s).toEqual([expected]);
+  });
+
+  // A bare SQLite import can be a local cache or a one-off script, so it doesn't show which engine an ORM uses.
+  it.each([
+    ["typeorm", "TypeORM", "medium"],
+    ["knex", "Knex", "high"],
+    ["sequelize", "Sequelize", "high"],
+  ])("keeps %s's generic fact next to a SQLite driver import", (orm, name, confidence) => {
+    const e = evidenceOf({
+      "package.json": pkg([orm, "sqlite3"]),
+      "src/orm.ts": `import * as orm from "${orm}";\nexport const o = orm;\n`,
+      "src/cache.ts": `import sqlite3 from "sqlite3";\nexport const s = sqlite3;\n`,
+    });
+    const s = e.facts.filter((f) => f.kind === "data_store" && f.claimType !== "not-found").map((f) => `${f.subject}|${f.detector}|${f.confidence}`);
+    expect(s).toEqual([`SQL database (${name})|data-store/${orm}|${confidence}`, "SQLite|data-store/sqlite|high"]);
+    expect(e.unknowns.map((u) => u.id)).toEqual(["UQ-retention-deletion", "UQ-sql-database-hosting", "UQ-sqlite-hosting"]);
+  });
+
+  it("keeps Knex on pg next to a better-sqlite3 cache, with both hosting questions", () => {
+    const e = evidenceOf({
+      "package.json": pkg(["knex", "pg", "better-sqlite3"]),
+      "src/db.js": `const knex = require("knex");\nmodule.exports = knex({ client: "pg", connection: process.env.DATABASE_URL });\n`,
+      "src/cache.ts": `import Database from "better-sqlite3";\nexport const cache = new Database("cache.db");\n`,
+    });
+    const s = e.facts.filter((f) => f.kind === "data_store" && f.claimType !== "not-found");
+    expect(s.map((f) => `${f.subject}|${f.detector}`)).toEqual(["SQL database (Knex)|data-store/knex", "SQLite|data-store/sqlite"]);
+    expect(s.map((f) => f.locations)).toEqual([[{ file: "src/db.js", line: 1 }], [{ file: "src/cache.ts", line: 1 }]]);
+    expect(e.unknowns.map((u) => u.id)).toEqual(["UQ-retention-deletion", "UQ-sql-database-hosting", "UQ-sqlite-hosting"]);
+  });
+
+  it("still drops a generic fact when an ORM itself names SQLite", () => {
+    // Drizzle's sqlite-core and Prisma's provider are the ORM saying which engine it runs on.
+    expect(
+      summary({
+        "package.json": pkg(["knex", "drizzle-orm", "better-sqlite3"]),
+        "src/q.ts": `import knex from "knex";\nexport const k = knex;\n`,
+        "db/schema.ts": `import { sqliteTable } from "drizzle-orm/sqlite-core";\nexport const t = sqliteTable;\n`,
+        "db/index.ts": `import Database from "better-sqlite3";\nexport const db = new Database("app.db");\n`,
+      }),
+    ).toEqual(["SQLite|data-store/sqlite|sqlite|high"]);
+    expect(
+      summary({
+        "package.json": pkg(["typeorm", "@prisma/client"]),
+        "src/t.ts": `import { DataSource } from "typeorm";\nexport const d = DataSource;\n`,
+        "src/p.ts": `import { PrismaClient } from "@prisma/client";\nexport const p = new PrismaClient();\n`,
+        "prisma/schema.prisma": `datasource db {\n  provider = "sqlite"\n  url = "file:dev.db"\n}\n`,
+      }).map((x) => x.split("|")[0]),
+    ).toEqual(["SQLite"]);
   });
 
   it("keeps one SQLite fact when Drizzle names SQLite and a SQLite driver is imported", () => {
