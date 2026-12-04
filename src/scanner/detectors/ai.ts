@@ -1,7 +1,7 @@
 import type { FactDraft } from "../../evidence/build.js";
 import { walkAst } from "../../core/js.js";
 import type { Node } from "@babel/types";
-import { calls, chainOf, dynamicRoots, endsWith, firstStringProperty, lineOf, localBinding, namedImports, paramNames, requestVariables } from "../ast.js";
+import { boundNames, calls, chainOf, dynamicRoots, endsWith, firstStringProperty, lineOf, localBinding, namedImports, paramNames, requestVariables } from "../ast.js";
 import { importsModule, importsPy } from "../context.js";
 import { aiPayload, firstStringKwarg, withinModule } from "../python/parse.js";
 import type { Detector, JsFile, ScanContext } from "../types.js";
@@ -36,22 +36,22 @@ const routerQuestion = (subject: string): ProviderSpec["question"] => ({
 });
 
 export const AI_PROVIDERS: ProviderSpec[] = [
-  { id: "ai-provider/openai-sdk", subject: "OpenAI", packages: ["openai", "@ai-sdk/openai"], pyModules: ["openai", "langchain_openai"] },
-  { id: "ai-provider/anthropic-sdk", subject: "Anthropic", packages: ["@anthropic-ai/sdk", "@ai-sdk/anthropic"], pyModules: ["anthropic", "langchain_anthropic"] },
-  { id: "ai-provider/google-sdk", subject: "Google AI", packages: ["@google/generative-ai", "@google/genai", "@ai-sdk/google"], pyModules: ["google.generativeai", "google.genai", "langchain_google_genai", "vertexai"] },
-  { id: "ai-provider/mistral-sdk", subject: "Mistral", packages: ["@mistralai/mistralai", "@ai-sdk/mistral"], pyModules: ["mistralai", "langchain_mistralai"] },
+  { id: "ai-provider/openai-sdk", subject: "OpenAI", packages: ["openai", "@ai-sdk/openai", "@langchain/openai"], pyModules: ["openai", "langchain_openai"] },
+  { id: "ai-provider/anthropic-sdk", subject: "Anthropic", packages: ["@anthropic-ai/sdk", "@ai-sdk/anthropic", "@langchain/anthropic"], pyModules: ["anthropic", "langchain_anthropic"] },
+  { id: "ai-provider/google-sdk", subject: "Google AI", packages: ["@google/generative-ai", "@google/genai", "@ai-sdk/google", "@langchain/google-genai"], pyModules: ["google.generativeai", "google.genai", "langchain_google_genai", "vertexai"] },
+  { id: "ai-provider/mistral-sdk", subject: "Mistral", packages: ["@mistralai/mistralai", "@ai-sdk/mistral", "@langchain/mistralai"], pyModules: ["mistralai", "langchain_mistralai"] },
   {
     id: "ai-provider/cohere-sdk",
     subject: "Cohere",
-    packages: ["cohere-ai", "@ai-sdk/cohere"],
+    packages: ["cohere-ai", "@ai-sdk/cohere", "@langchain/cohere"],
     pyModules: ["cohere", "langchain_cohere"],
     calls: { js: [["chat"], ["chatStream"]], py: [["chat"], ["chat_stream"]] },
   },
-  { id: "ai-provider/groq-sdk", subject: "Groq", packages: ["groq-sdk", "@ai-sdk/groq"], pyModules: ["groq"] },
+  { id: "ai-provider/groq-sdk", subject: "Groq", packages: ["groq-sdk", "@ai-sdk/groq", "@langchain/groq"], pyModules: ["groq", "langchain_groq"] },
   {
     id: "ai-provider/bedrock-sdk",
     subject: "AWS Bedrock",
-    packages: ["@aws-sdk/client-bedrock-runtime", "@ai-sdk/amazon-bedrock"],
+    packages: ["@aws-sdk/client-bedrock-runtime", "@ai-sdk/amazon-bedrock", "@langchain/aws"],
     pyModules: ["langchain_aws"],
     commands: ["ConverseCommand", "ConverseStreamCommand"],
   },
@@ -200,6 +200,41 @@ const POSITIONAL_PROMPT_SDKS = { js: ["@google/generative-ai", "@google/genai"],
 const POSITIONAL_PROMPT_TYPES = new Set(["Identifier", "TemplateLiteral", "BinaryExpression", "ArrayExpression"]);
 
 /**
+ * LangChain.js ships one package per provider (`@langchain/groq`), listed in that provider's `packages`. Generic
+ * LangChain modules (`@langchain/core`, `langchain`, `@langchain/community`) name no provider and are in no list.
+ */
+const isLangChainPackage = (pkg: string): boolean => pkg.startsWith("@langchain/");
+/** Methods on a LangChain model that send it input, read only on a model built in the same file. */
+const LANGCHAIN_SENDS = new Set(["invoke", "stream"]);
+
+/**
+ * Variables holding a model built in this file from a provider's LangChain package: `const model = new ChatGroq(…)`,
+ * where `ChatGroq` is imported by name from `@langchain/groq`. A name bound or assigned more than once in the file
+ * (another variable, a parameter, a function, a class, or `model = …`) is left out, since a call on it may not be that model.
+ */
+function langChainModels(f: JsFile, providers: ProviderSpec[]): Set<string> {
+  const modules = new Set(providers.flatMap((p) => p.packages.filter(isLangChainPackage)));
+  const out = new Set<string>();
+  if (modules.size === 0) return out;
+  const scope = sdkScope(f, modules);
+  const bindings = new Map<string, number>();
+  const bind = (name: string) => bindings.set(name, (bindings.get(name) ?? 0) + 1);
+  walkAst(f.ast, (n) => {
+    if (n.type === "VariableDeclarator") {
+      for (const name of boundNames(n.id)) bind(name);
+      const init = n.init;
+      if (n.id.type === "Identifier" && init?.type === "NewExpression" && init.callee.type === "Identifier" && scope(init.callee.name, init.callee) !== null) out.add(n.id.name);
+    } else if ((n.type === "FunctionDeclaration" || n.type === "ClassDeclaration") && n.id) bind(n.id.name);
+    else if (n.type === "CatchClause") for (const name of boundNames(n.param)) bind(name);
+    else if (n.type === "AssignmentExpression" && n.left.type === "Identifier") bind(n.left.name);
+    return undefined;
+  });
+  for (const name of paramNames(f.ast)) bind(name);
+  for (const name of out) if ((bindings.get(name) ?? 0) > 1) out.delete(name);
+  return out;
+}
+
+/**
  * What a bare name used at a node was imported as from `modules`, or null when it isn't imported from them or
  * something closer re-binds it (a parameter, a local `const`, `let` or `var`, a function, a class).
  */
@@ -228,14 +263,22 @@ function payloadIn(f: JsFile, providers: ProviderSpec[]): { confidence: "high" |
   const commandScope = sdkScope(f, new Set(providers.flatMap((p) => (p.commands ? p.packages : []))));
   let best: { confidence: "high" | "medium"; line?: number } | null = null;
   const positionalSdk = POSITIONAL_PROMPT_SDKS.js.some((m) => importsModule(f, m));
+  const models = langChainModels(f, providers);
 
-  const sends: Array<{ args: Node[]; line?: number; positional?: boolean }> = [];
+  // `positional`: a first argument of a shape that can carry text is the prompt. `input`: any first argument is.
+  const sends: Array<{ args: Node[]; line?: number; positional?: boolean; input?: boolean }> = [];
   for (const call of calls(f.ast)) {
     const isAiCall =
       (call.chain !== null && AI_CALL_TAILS.some((t) => endsWith(call.chain, t))) ||
       (call.chain !== null && AI_CALL_TAILS_ON_CLIENT.some((t) => call.chain!.length > t.length && endsWith(call.chain, t))) ||
       (call.chain !== null && call.chain.length === 1 && call.node.type === "CallExpression" && AI_CALL_FUNCTIONS.has(fnScope(call.chain[0]!, call.node.callee) ?? "")) ||
       (call.chain !== null && ownTails.some((t) => call.chain!.length > t.length && endsWith(call.chain, t)));
+    // `model.invoke(…)` on a LangChain model built in this file: its first argument is the input itself.
+    const langChainSend = call.chain !== null && call.chain.length === 2 && models.has(call.chain[0]!) && LANGCHAIN_SENDS.has(call.chain[1]!);
+    if (langChainSend && call.node.type === "CallExpression") {
+      sends.push({ args: call.node.arguments, ...(call.line ? { line: call.line } : {}), input: true });
+      continue;
+    }
     if (isAiCall && call.node.type === "CallExpression") {
       const positional = positionalSdk && call.chain!.length > 1 && POSITIONAL_PROMPT_TAILS.some((t) => endsWith(call.chain, t));
       sends.push({ args: call.node.arguments, ...(call.line ? { line: call.line } : {}), ...(positional ? { positional } : {}) });
@@ -256,7 +299,7 @@ function payloadIn(f: JsFile, providers: ProviderSpec[]): { confidence: "high" |
   for (const call of sends) {
     const roots = new Set<string>();
     const first = call.args[0];
-    if (call.positional && first && POSITIONAL_PROMPT_TYPES.has(first.type)) for (const r of dynamicRoots(first)) roots.add(r);
+    if (first && ((call.positional && POSITIONAL_PROMPT_TYPES.has(first.type)) || call.input)) for (const r of dynamicRoots(first)) roots.add(r);
     for (const arg of call.args) {
       walkAst(arg, (n) => {
         if (n.type === "ObjectProperty" && !n.computed) {

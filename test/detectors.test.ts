@@ -96,6 +96,89 @@ describe("AI providers", () => {
   });
 });
 
+describe("LangChain.js provider packages", () => {
+  const cases: Array<[string, string, string]> = [
+    ["@langchain/openai", "OpenAI", "ChatOpenAI"],
+    ["@langchain/anthropic", "Anthropic", "ChatAnthropic"],
+    ["@langchain/google-genai", "Google AI", "ChatGoogleGenerativeAI"],
+    ["@langchain/mistralai", "Mistral", "ChatMistralAI"],
+    ["@langchain/cohere", "Cohere", "ChatCohere"],
+    ["@langchain/groq", "Groq", "ChatGroq"],
+    ["@langchain/aws", "AWS Bedrock", "ChatBedrockConverse"],
+  ];
+  it.each(cases)("reports %s as %s at its import line", (dep, subject, cls) => {
+    const e = evidenceOf({ "package.json": pkg([dep]), "src/ai.ts": `// the model\nimport { ${cls} } from "${dep}";\nexport const model = new ${cls}({});\n` });
+    const f = e.facts.filter((x) => x.kind === "ai_provider");
+    expect(f.map((x) => `${x.subject}|${x.detector}`)).toEqual([`${subject}|${subjectId(subject)}`]);
+    expect(f[0]?.locations).toEqual([{ file: "src/ai.ts", line: 2 }]);
+    expect(f[0]?.attributes.sdk).toBe(dep);
+  });
+
+  it("reports nothing for a LangChain package named in a comment, a string or a test file", () => {
+    const code = `import { ChatGroq } from "@langchain/groq";\nexport const m = new ChatGroq({});\n`;
+    const f = factsOf({
+      "package.json": pkg(["@langchain/groq", "@langchain/openai"]),
+      "src/options.ts": `// we dropped @langchain/openai\n/* import { ChatGroq } from "@langchain/groq"; */\nexport const CANDIDATES = ["@langchain/groq", "@langchain/openai"];\nexport const note = 'require("@langchain/groq")';\n`,
+      "src/ai.test.ts": code,
+      "test/model.ts": code,
+    });
+    expect(f.filter((x) => x.startsWith("ai_provider|") && !x.includes("none-found"))).toEqual([]);
+    expect(f.filter((x) => x.startsWith("data_flow"))).toEqual([]);
+  });
+
+  it("reports nothing for LangChain imports that name no provider", () => {
+    const f = factsOf({
+      "package.json": pkg(["@langchain/core", "langchain", "@langchain/community"]),
+      "src/chain.ts": `import { RunnableSequence } from "@langchain/core/runnables";\nimport { PromptTemplate } from "@langchain/core/prompts";\nimport { loadSummarizationChain } from "langchain/chains";\nimport { Chroma } from "@langchain/community/vectorstores/chroma";\nexport const parts = [RunnableSequence, PromptTemplate, loadSummarizationChain, Chroma];\n`,
+    });
+    expect(f.filter((x) => (x.startsWith("ai_provider|") && !x.includes("none-found")) || x.startsWith("data_flow"))).toEqual([]);
+  });
+
+  it("does not mistake packages whose names only start with a LangChain provider's", () => {
+    const f = factsOf({ "package.json": pkg(["@langchain/groq-extra"]), "src/a.ts": `import { x } from "@langchain/groq-extra";\nexport const z = x;\n` });
+    expect(f.filter((x) => x.startsWith("ai_provider|") && !x.includes("none-found"))).toEqual([]);
+  });
+
+  const flowOf = (dep: string, code: string) =>
+    evidenceOf({ "package.json": pkg([dep]), "src/ai.ts": code })
+      .facts.filter((f) => f.kind === "data_flow")
+      .map((f) => `${f.subject}|${f.confidence}|${f.locations?.[0]?.line}`);
+
+  it("traces request text into invoke and stream on a model built in the same file", () => {
+    const code = `import { ChatGroq } from "@langchain/groq";\nconst model = new ChatGroq({ model: "llama-3.3-70b-versatile" });\nexport async function POST(req: Request) {\n  const { text } = await req.json();\n  return Response.json(await model.invoke(\`Summarise: \${text}\`));\n}\n`;
+    expect(flowOf("@langchain/groq", code)).toEqual(["Groq|high|5"]);
+    expect(flowOf("@langchain/groq", code.replace("model.invoke(", "model.stream("))).toEqual(["Groq|high|5"]);
+  });
+
+  it("traces message arrays, a renamed import and a model built inside the function", () => {
+    const tuples = `import { ChatAnthropic } from "@langchain/anthropic";\nconst llm = new ChatAnthropic({});\nexport function ask(question: string) {\n  return llm.invoke([["system", "Be brief."], ["human", question]]);\n}\n`;
+    expect(flowOf("@langchain/anthropic", tuples)).toEqual(["Anthropic|high|4"]);
+    const renamed = `import { ChatOpenAI as Chat } from "@langchain/openai";\nimport { HumanMessage } from "@langchain/core/messages";\nexport async function ask(note: string) {\n  const chat = new Chat({ model: "gpt-4o-mini" });\n  return chat.invoke([new HumanMessage(note)]);\n}\n`;
+    expect(flowOf("@langchain/openai", renamed)).toEqual(["OpenAI|high|5"]);
+    const unclear = `import { ChatMistralAI } from "@langchain/mistralai";\nimport { load } from "./notes";\nconst m = new ChatMistralAI({});\nconst note = load();\nexport const r = m.invoke(note);\n`;
+    expect(flowOf("@langchain/mistralai", unclear)).toEqual(["Mistral|medium|5"]);
+    const property = `import { ChatCohere } from "@langchain/cohere";\nconst model = new ChatCohere({});\nexport async function POST(req: Request) {\n  const body = await req.json();\n  return model.invoke(body.text);\n}\n`;
+    expect(flowOf("@langchain/cohere", property)).toEqual(["Cohere|high|5"]);
+  });
+
+  it("does not trace invoke or stream that can't be tied to a provider's model built in the file", () => {
+    // A fixed prompt.
+    expect(flowOf("@langchain/groq", `import { ChatGroq } from "@langchain/groq";\nconst model = new ChatGroq({});\nexport const r = model.invoke("Say hello.");\n`)).toEqual([]);
+    // A chain built from a generic LangChain runnable.
+    expect(flowOf("@langchain/openai", `import { ChatOpenAI } from "@langchain/openai";\nimport { PromptTemplate } from "@langchain/core/prompts";\nconst prompt = PromptTemplate.fromTemplate("{topic}");\nexport function ask(topic: string) {\n  return prompt.pipe(new ChatOpenAI({})).invoke({ topic });\n}\n`)).toEqual([]);
+    // invoke on something else in a file that imports a LangChain provider.
+    expect(flowOf("@langchain/openai", `import { ChatOpenAI } from "@langchain/openai";\nimport { ipcRenderer } from "electron";\nexport const m = new ChatOpenAI({});\nexport function send(text: string) {\n  return ipcRenderer.invoke(text);\n}\n`)).toEqual([]);
+    // A class of the same name from the project's own module.
+    expect(flowOf("@langchain/groq", `import { ChatGroq } from "./fake";\nimport "@langchain/groq";\nconst model = new ChatGroq({});\nexport function ask(text: string) {\n  return model.invoke(text);\n}\n`)).toEqual([]);
+    // The model's name is re-bound before the call.
+    expect(flowOf("@langchain/groq", `import { ChatGroq } from "@langchain/groq";\nconst model = new ChatGroq({});\nexport function ask(model: { invoke(t: string): void }, text: string) {\n  return model.invoke(text);\n}\n`)).toEqual([]);
+    // The model's variable is assigned something else.
+    expect(flowOf("@langchain/openai", `import { ChatOpenAI } from "@langchain/openai";\nlet model = new ChatOpenAI({});\nexport function swap(other: { invoke(t: string): unknown }, text: string) {\n  model = other as never;\n  return model.invoke(text);\n}\n`)).toEqual([]);
+    // invoke on a groq-sdk client is not a LangChain model.
+    expect(flowOf("groq-sdk", `import Groq from "groq-sdk";\nconst g = new Groq();\nexport function ask(text: string) {\n  return g.invoke(text);\n}\n`)).toEqual([]);
+  });
+});
+
 function subjectId(subject: string): string {
   return {
     OpenAI: "ai-provider/openai-sdk",

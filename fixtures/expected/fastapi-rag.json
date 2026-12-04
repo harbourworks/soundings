@@ -12,6 +12,7 @@
     { "kind": "data_flow", "subject": "Cohere", "detector": "data-flow/ai-request-payload", "key": "app/rerank.py", "files": ["app/rerank.py"], "confidence": "high" },
     { "kind": "ai_provider", "subject": "Groq", "detector": "ai-provider/groq-sdk", "key": "app/classify.py", "files": ["app/classify.py"], "confidence": "high" },
     { "kind": "data_flow", "subject": "Groq", "detector": "data-flow/ai-request-payload", "key": "app/classify.py", "files": ["app/classify.py"], "confidence": "high" },
+    { "kind": "ai_provider", "subject": "Groq", "detector": "ai-provider/groq-sdk", "key": "app/triage.py", "files": ["app/triage.py"], "confidence": "high" },
     { "kind": "ai_provider", "subject": "AWS Bedrock", "detector": "ai-provider/bedrock-sdk", "key": "app/fallback.py", "files": ["app/fallback.py"], "confidence": "high" },
     { "kind": "ai_provider", "subject": "Ollama", "detector": "ai-provider/ollama-sdk", "key": "app/local_model.py", "files": ["app/local_model.py"], "confidence": "high" },
     { "kind": "data_flow", "subject": "Ollama", "detector": "data-flow/ai-request-payload", "key": "app/local_model.py", "files": ["app/local_model.py"], "confidence": "high" },
