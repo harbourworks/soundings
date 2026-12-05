@@ -2,6 +2,14 @@
 
 All notable changes to soundings-cli. Versions follow [semantic versioning](https://semver.org); while it's 0.x, a minor version can change behaviour.
 
+## 0.4.0 (5 December 2026)
+
+SQLite, TypeORM, Knex and Sequelize are recognised, so a project that uses them is no longer reported as "No database found".
+
+- **SQLite** is detected from imports of `better-sqlite3`, `sqlite3` or `@libsql/client` in JavaScript/TypeScript, and of the standard-library `sqlite3` module in Python, in product code (comments, docstrings, strings and test files are ignored). The fact says only "The app uses SQLite.", not that user data is stored in it, because a SQLite import can be a local cache or a one-off script, and it raises the usual hosting question (`UQ-sqlite-hosting`). `node:sqlite`, `bun:sqlite`, the `sqlite` wrapper and `aiosqlite` are not read yet, and the scan can't tell whether an `@libsql/client` URL is a local file or a hosted server.
+- **TypeORM, Knex and Sequelize** are detected from imports in product code and reported as "SQL database (TypeORM)", "SQL database (Knex)" or "SQL database (Sequelize)", saying the imports don't show which engine is used. Each is dropped once a specific SQL engine is found, such as a `pg` or `mysql2` import. TypeORM's fact is medium confidence because TypeORM can also run on MongoDB. The connection options (`type`, `client`, `dialect`) are not read, so the engine is never guessed from them.
+- A direct SQLite import doesn't count as naming the engine behind SQLAlchemy, Prisma, Drizzle, Django or the ORMs above, since it can sit next to the main database. Their generic "SQL database (…)" fact stays beside the SQLite fact, each with its own hosting question. SQLite named by Prisma, Drizzle or Django settings still replaces the generic fact, as before.
+
 ## 0.3.1 (25 November 2026)
 
 Prompts sent to Gemini as a plain argument are traced, a project's own functions named like SDK calls are no longer reported as model calls, and `verify` catches a data-flow claim that cites only an SDK fact.
