@@ -80,12 +80,23 @@
       "confidence": "high"
     },
     {
+      "kind": "ai_provider",
+      "subject": "Groq",
+      "detector": "ai-provider/groq-sdk",
+      "key": "src/models/langchain-groq.ts",
+      "files": [
+        "src/models/langchain-groq.ts"
+      ],
+      "confidence": "high"
+    },
+    {
       "kind": "data_flow",
       "subject": "Groq",
       "detector": "data-flow/ai-request-payload",
       "key": "src/models/groq.ts",
       "files": [
-        "src/models/groq.ts"
+        "src/models/groq.ts",
+        "src/models/langchain-groq.ts"
       ],
       "confidence": "high"
     },
@@ -279,6 +290,34 @@
       "file": "src/tickets.ts",
       "contains": "from \"typeorm\"",
       "why": "TypeORM is how the code reaches PostgreSQL through pg. It is reported as the specific engine, not as a second, generic store, and the engine is never read from the connection options."
+    },
+    {
+      "kind": "ai_provider",
+      "subject": "OpenAI",
+      "file": "src/models/langchain-groq.ts",
+      "contains": "// We tried @langchain/openai",
+      "why": "LangChain's OpenAI package named in a comment; the file imports only @langchain/groq."
+    },
+    {
+      "kind": "ai_provider",
+      "subject": "OpenAI",
+      "file": "src/models/langchain-groq.ts",
+      "contains": "[\"@langchain/openai\"]",
+      "why": "LangChain's OpenAI package named in a string."
+    },
+    {
+      "kind": "ai_provider",
+      "subject": "OpenAI",
+      "file": "test/langchain.test.ts",
+      "contains": "from \"@langchain/openai\"",
+      "why": "A .test.ts file imports LangChain's OpenAI package; the app itself never does."
+    },
+    {
+      "kind": "ai_provider",
+      "subject": "LangChain",
+      "file": "src/models/pipeline.ts",
+      "contains": "from \"@langchain/core/runnables\"",
+      "why": "LangChain's core package names no model provider, so on its own it is not reported."
     }
   ]
 }

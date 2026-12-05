@@ -61,6 +61,7 @@ describe("python detectors", () => {
     ["cohere==5.0.0\n", "import cohere\nco = cohere.ClientV2()\n", "Cohere", "ai-provider/cohere-sdk", "cohere"],
     ["langchain-cohere==0.3.0\n", "from langchain_cohere import ChatCohere\nc = ChatCohere()\n", "Cohere", "ai-provider/cohere-sdk", "langchain_cohere"],
     ["groq==0.11.0\n", "from groq import Groq\nc = Groq()\n", "Groq", "ai-provider/groq-sdk", "groq"],
+    ["langchain-groq==0.2.0\n", "from langchain_groq import ChatGroq\nc = ChatGroq(model='llama-3.3-70b-versatile')\n", "Groq", "ai-provider/groq-sdk", "langchain_groq"],
     ["langchain-aws==0.2.0\n", "from langchain_aws import ChatBedrock\nc = ChatBedrock(model_id='m')\n", "AWS Bedrock", "ai-provider/bedrock-sdk", "langchain_aws"],
     ["ollama==0.4.0\n", "import ollama\nc = ollama.Client()\n", "Ollama", "ai-provider/ollama-sdk", "ollama"],
     ["langchain-ollama==0.2.0\n", "from langchain_ollama import ChatOllama\nc = ChatOllama(model='llama3')\n", "Ollama", "ai-provider/ollama-sdk", "langchain_ollama"],
@@ -76,12 +77,20 @@ describe("python detectors", () => {
 
   it("ignores the new providers in comments, docstrings, strings and test files", () => {
     const decoys = {
-      "requirements.txt": "groq==0.11.0\nmistralai==1.2.0\ncohere==5.0.0\nlangchain-aws==0.2.0\n",
-      "app/a.py": '"""import groq"""\n# from mistralai import Mistral\nNAMES = ["groq", "mistralai", "cohere", "langchain_aws"]\n',
-      "tests/test_a.py": "import groq\nimport cohere\n",
+      "requirements.txt": "groq==0.11.0\nmistralai==1.2.0\ncohere==5.0.0\nlangchain-aws==0.2.0\nlangchain-groq==0.2.0\n",
+      "app/a.py": '"""import groq"""\n# from mistralai import Mistral\n# from langchain_groq import ChatGroq\nNAMES = ["groq", "mistralai", "cohere", "langchain_aws", "langchain_groq"]\n',
+      "tests/test_a.py": "import groq\nimport cohere\nfrom langchain_groq import ChatGroq\n",
       "app/test_b.py": "from mistralai import Mistral\nfrom langchain_aws import ChatBedrock\n",
     };
     expect(factsOf(decoys).filter((f) => f.startsWith("ai_provider") || f.startsWith("data_flow"))).toEqual([]);
+  });
+
+  it("does not report LangChain modules that name no provider", () => {
+    const f = factsOf({
+      "requirements.txt": "langchain==0.3.0\nlangchain-community==0.3.0\n",
+      "app/a.py": "from langchain.chains import LLMChain\nfrom langchain_community.chat_models import ChatOpenAI\nimport langchain_community\nc = [LLMChain, ChatOpenAI, langchain_community]\n",
+    });
+    expect(f.filter((x) => (x.startsWith("ai_provider|") && !x.includes("none-found")) || x.startsWith("data_flow"))).toEqual([]);
   });
 
   it("traces request text into Mistral, Cohere and Groq calls", () => {
