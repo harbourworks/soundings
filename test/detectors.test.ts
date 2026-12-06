@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cleanupProjects, evidenceOf, factsOf, pkg, rand } from "./helpers.js";
+import { AI_PROVIDERS } from "../src/scanner/detectors/ai.js";
 
 cleanupProjects();
 
@@ -93,6 +94,70 @@ describe("AI providers", () => {
   it("does not call a server-side SDK use a browser exposure", () => {
     const e = evidenceOf({ "package.json": pkg(["openai"]), "app/api/x/route.ts": `import OpenAI from "openai";\nexport const c = new OpenAI();\n` });
     expect(e.facts.some((f) => f.kind === "client_side_exposure" && f.claimType === "observed")).toBe(false);
+  });
+
+  describe("claim wording", () => {
+    /** [subject, claim] of every AI provider fact and AI-SDK-in-browser fact, sorted by claim. */
+    const claimsOf = (files: Record<string, string>) =>
+      evidenceOf(files)
+        .facts.filter((f) => f.kind === "ai_provider" || f.detector === "client-exposure/ai-sdk-in-browser")
+        .map((f) => [f.subject, f.claim])
+        .sort((a, b) => a[1]!.localeCompare(b[1]!));
+
+    it("names the Vercel AI SDK once, not as the Vercel AI SDK SDK", () => {
+      const e = evidenceOf({
+        "package.json": pkg(["ai", "express"]),
+        "src/a.ts": `import { generateText } from "ai";\nexport const f = (p: string) => generateText({ model: "x" as never, prompt: p });\n`,
+      });
+      expect(e.facts.find((f) => f.detector === "ai-provider/vercel-ai-sdk")?.claim).toBe("The app uses the Vercel AI SDK from server code.");
+    });
+
+    it("names the Vercel AI SDK once in browser, unclear-location and browser-exposure claims", () => {
+      expect(
+        claimsOf({
+          "package.json": pkg(["ai", "react"]),
+          "components/Chat.tsx": `"use client";\nimport { generateText } from "ai";\nexport const t = generateText;\n`,
+          "components/Panel.tsx": `import { generateText } from "ai";\nexport const t = generateText;\n`,
+        }),
+      ).toEqual([
+        // The subject keeps its old wording: the fact ID is built from it, and this fix doesn't change IDs.
+        ["Vercel AI SDK SDK in browser code", "A browser component imports the Vercel AI SDK, which suggests a provider key may reach the browser."],
+        ["Vercel AI SDK", "The app uses the Vercel AI SDK."],
+        ["Vercel AI SDK", "The browser code imports the Vercel AI SDK."],
+      ]);
+    });
+
+    it("keeps the other providers' claims as they were", () => {
+      expect(claimsOf({ "package.json": pkg(["openai"]), "src/ai.ts": `import OpenAI from "openai";\nexport const c = new OpenAI();\n` })).toEqual([
+        ["OpenAI", "The app uses the OpenAI SDK from server code."],
+      ]);
+      expect(claimsOf({ "package.json": pkg(["@anthropic-ai/sdk", "react"]), "components/Chat.tsx": `"use client";\nimport Anthropic from "@anthropic-ai/sdk";\nexport const c = new Anthropic();\n` })).toEqual([
+        ["Anthropic SDK in browser code", "A browser component imports the Anthropic SDK, which suggests a provider key may reach the browser."],
+        ["Anthropic", "The browser code imports the Anthropic SDK."],
+      ]);
+      expect(claimsOf({ "package.json": pkg(["ollama", "react"]), "components/Chat.tsx": `"use client";\nimport ollama from "ollama";\nexport const c = ollama;\n` })).toEqual([
+        ["Ollama SDK in browser code", "A browser component imports the Ollama SDK, which suggests a provider key may reach the browser."],
+        ["Ollama", "The browser code imports the Ollama client library. The scan doesn't read where the Ollama server it talks to runs: it can be this machine or another one."],
+      ]);
+    });
+
+    it.each(AI_PROVIDERS.filter((p) => p.packages.length > 0).map((p) => [p.subject, p.packages[0]!]))(
+      "never repeats a word or leaves a double space in a %s claim",
+      (_subject, dep) => {
+        for (const [file, code] of [
+          ["src/server.ts", `import * as p from "${dep}";\nexport const c = p;\n`],
+          ["components/Chat.tsx", `"use client";\nimport * as p from "${dep}";\nexport const c = p;\n`],
+          ["components/Panel.tsx", `import * as p from "${dep}";\nexport const c = p;\n`],
+        ]) {
+          const claims = claimsOf({ "package.json": pkg([dep, "react"]), [file!]: code! }).map((c) => c[1]!);
+          expect(claims.length).toBeGreaterThan(0);
+          for (const claim of claims) {
+            expect(claim).not.toMatch(/\b(\w+) \1\b/i);
+            expect(claim).not.toMatch(/ {2}| [.,]/);
+          }
+        }
+      },
+    );
   });
 });
 

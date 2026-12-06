@@ -1,6 +1,6 @@
 import { envReads } from "../../core/js.js";
 import type { FactDraft } from "../../evidence/build.js";
-import { AI_PROVIDERS } from "./ai.js";
+import { AI_PROVIDERS, libraryName } from "./ai.js";
 import { importsModule } from "../context.js";
 import type { Detector } from "../types.js";
 
@@ -59,8 +59,9 @@ const aiSdkInBrowser: Detector = {
       return [
         {
           kind: "client_side_exposure",
+          // The subject stays "<provider> SDK in browser code" for every provider: fact IDs are built from it.
           subject: `${spec.subject} SDK in browser code`,
-          claim: `A browser component imports the ${spec.subject} SDK, which suggests a provider key may reach the browser.`,
+          claim: `A browser component imports the ${libraryName(spec, "SDK")}, which suggests a provider key may reach the browser.`,
           attributes: { sdk: spec.packages[0]! },
           confidence: "medium",
           detector: "client-exposure/ai-sdk-in-browser",

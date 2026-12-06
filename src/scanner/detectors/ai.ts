@@ -20,7 +20,7 @@ interface ProviderSpec {
   calls?: { js?: string[][]; py?: string[][] };
   /** Command classes whose constructor takes the prompt: `new ConverseCommand({ messages })`. */
   commands?: string[];
-  /** What the claim calls the package. Defaults to "SDK". */
+  /** What the claim calls the package. Defaults to "SDK"; empty when the subject already names it ("Vercel AI SDK"). */
   library?: string;
   /** A sentence added to the claim when the code alone can't say where the data goes. */
   caveat?: string;
@@ -89,8 +89,11 @@ export const AI_PROVIDERS: ProviderSpec[] = [
     caveat: "OpenRouter forwards requests to model vendors chosen by model name and its routing settings, which the scan doesn't identify.",
     question: routerQuestion("OpenRouter"),
   },
-  { id: "ai-provider/vercel-ai-sdk", subject: "Vercel AI SDK", packages: ["ai"], pyModules: [] },
+  { id: "ai-provider/vercel-ai-sdk", subject: "Vercel AI SDK", packages: ["ai"], pyModules: [], library: "" },
 ];
+
+/** The subject followed by its library word ("OpenAI SDK"), or the subject alone when the word is empty. */
+export const libraryName = (spec: ProviderSpec, word = spec.library ?? "SDK") => (spec.library === "" || word === "" ? spec.subject : `${spec.subject} ${word}`);
 
 const withCaveat = (spec: ProviderSpec, claim: string) => (spec.caveat ? `${claim} ${spec.caveat}` : claim);
 
@@ -109,7 +112,7 @@ function runsOn(f: JsFile): "browser" | "server" | "unclear" {
 }
 
 function aiProviderDetector(spec: ProviderSpec): Detector {
-  const library = spec.library ?? "SDK";
+  const name = libraryName(spec);
   return {
     id: spec.id,
     skipReason: (ctx) => (ctx.hasDep(...spec.packages) || (spec.pyModules.length > 0 && ctx.hasPyImport(...spec.pyModules)) ? null : `no ${spec.subject} package in dependencies`),
@@ -122,7 +125,7 @@ function aiProviderDetector(spec: ProviderSpec): Detector {
           return {
             kind: "ai_provider",
             subject: spec.subject,
-            claim: withCaveat(spec, `The app uses the ${spec.subject} ${library} from server code.`),
+            claim: withCaveat(spec, `The app uses the ${name} from server code.`),
             attributes: { sdk: imp?.module ?? spec.pyModules[0]!, runsOn: "server", ...(model ? { model } : {}) },
             confidence: "high",
             detector: spec.id,
@@ -142,8 +145,8 @@ function aiProviderDetector(spec: ProviderSpec): Detector {
             claim: withCaveat(
               spec,
               where === "browser"
-                ? `The browser code imports the ${spec.subject} ${library}.`
-                : `The app uses the ${spec.subject} ${library}${where === "server" ? " from server code" : ""}.`,
+                ? `The browser code imports the ${name}.`
+                : `The app uses the ${name}${where === "server" ? " from server code" : ""}.`,
             ),
             attributes: { sdk: imp?.source ?? spec.packages[0]!, runsOn: where, ...(model ? { model } : {}) },
             confidence: "high",
