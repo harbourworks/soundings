@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { scan } from "../src/scanner/scan.js";
 import { buildEvidence } from "../src/evidence/build.js";
 import { readFileSync, writeFileSync } from "node:fs";
-import { verifyText, verifyFailed, sentencesOf, type IssueCode } from "../src/verify/verify.js";
+import { verifyText, verifyFailed, sentencesOf, LOCALITY_WORDINGS, type IssueCode } from "../src/verify/verify.js";
 import { renderVerify } from "../src/reporters/verify.js";
 import { run, type CliDeps } from "../src/cli/main.js";
 import { cleanupProjects, evidenceOf, pkg, project } from "./helpers.js";
@@ -283,6 +283,129 @@ describe("each kind of bad output is rejected", () => {
       facts: [{ kind: "auth", subject: "Maybe SSO", claim: "SSO might be configured.", confidence: "low", detector: "auth/guess", key: "a" }],
     });
     expect(codes(`SSO appears to be configured [${low.facts[0]!.id}].`, low, emptyAnswers())).toContain("low-confidence-fact");
+  });
+});
+
+describe("saying data stays local when the cited fact says the scan doesn't know where it runs", () => {
+  // Recorded bad output (issue #49): the only AI import is langchain_ollama, and the Ollama fact says the scan doesn't
+  // read where the server runs, yet both sentences passed --strict.
+  const ollamaOnly = evidenceOf({
+    "requirements.txt": "langchain-ollama==0.2.0\n",
+    "app.py": ["from langchain_ollama import ChatOllama", "", 'llm = ChatOllama(model="llama3")', "", "def answer(question):", "    return llm.invoke(question)", ""].join("\n"),
+  });
+  const ollama = idOf(ollamaOnly, (f) => f.subject === "Ollama" && f.kind === "ai_provider");
+  const where = setAnswer(emptyAnswers(), "UQ-ollama-server-location", "The Ollama server runs on the same machine as the app, which we operate.", NOW);
+  const whereId = where.answers[0]!.id;
+  const check = (s: string, a = emptyAnswers()) => codes(s, ollamaOnly, a);
+  const strictFails = (s: string, a = emptyAnswers()) => verifyFailed(verifyText(`${DRAFT_NOTICE}\n\n${s}`, ollamaOnly, a), true);
+
+  it("has an Ollama fact that says the scan doesn't read where the server runs", () => {
+    expect(ollamaOnly.facts.filter((f) => f.kind === "ai_provider").map((f) => f.subject)).toEqual(["Ollama"]);
+    expect(ollamaOnly.facts.find((f) => f.id === ollama)!.claim).toContain("The scan doesn't read where the Ollama server it talks to runs");
+    expect(ollamaOnly.unknowns.map((u) => u.id)).toContain("UQ-ollama-server-location");
+  });
+
+  it("fails the recorded sentence with locality-not-in-source", () => {
+    const r = verifyText(`${DRAFT_NOTICE}\n\nThe Ollama model runs locally, so question text never leaves our servers [${ollama}].`, ollamaOnly, emptyAnswers());
+    expect(r.issues.map((i) => i.code)).toEqual(["locality-not-in-source"]);
+    expect(r.issues[0]!.severity).toBe("error");
+    expect(r.issues[0]!.message).toBe(
+      'Says data stays local or on your own systems ("runs locally"), but the cited fact says the scan doesn\'t read where Ollama runs. Cite your answer about where it runs (UQ-ollama-server-location).',
+    );
+    expect(r.ok).toBe(false);
+    expect(verifyFailed(r, true)).toBe(true);
+  });
+
+  it("fails the positive wording too, which has no negation at all", () => {
+    expect(check(`The Ollama server runs locally [${ollama}].`)).toEqual(["locality-not-in-source"]);
+    expect(strictFails(`The Ollama server runs locally [${ollama}].`)).toBe(true);
+  });
+
+  it.each([
+    "The Ollama model runs locally",
+    "The Ollama models run locally",
+    "Question text stays local",
+    "Questions stay local",
+    "The Ollama model runs on-device",
+    "The Ollama server is on-premise",
+    "The app keeps question text on-premises",
+    "The Ollama server is on-prem",
+    "The Ollama server is self-hosted",
+    "Prompts are answered on our servers by Ollama",
+    "Ollama runs on our own servers",
+    "Question text never leaves the machine",
+    "Question text does not leave the machine",
+    "Prompts never leave this machine",
+    "Prompts do not leave this machine",
+    "Prompts don't leave this machine",
+    "Question text doesn't leave the machine",
+    "Question text doesn’t leave the machine",
+    "Question text stays on the machine",
+    "Prompts stay on this machine",
+    "THE OLLAMA SERVER RUNS LOCALLY",
+  ])("fails each locality wording: %s", (s) => {
+    expect(check(`${s} [${ollama}].`)).toEqual(["locality-not-in-source"]);
+  });
+
+  it("fails every phrase in the list, and names the one it found", () => {
+    for (const w of LOCALITY_WORDINGS) {
+      const r = verifyText(`${DRAFT_NOTICE}\n\nQuestion text ${w} [${ollama}].`, ollamaOnly, emptyAnswers());
+      expect(r.issues.map((i) => i.code), w).toEqual(["locality-not-in-source"]);
+      expect(r.issues[0]!.message, w).toContain(`("${w}")`);
+    }
+  });
+
+  it("names the wording it found", () => {
+    const r = verifyText(`${DRAFT_NOTICE}\n\nQuestion text never leaves the machine [${ollama}].`, ollamaOnly, emptyAnswers());
+    expect(r.issues[0]!.message).toContain('("never leaves")');
+  });
+
+  it("fails when the caveated fact is cited alongside another fact", () => {
+    const logs = idOf(ollamaOnly, (f) => f.kind === "logging");
+    expect(check(`The Ollama server runs locally [${ollama}, ${logs}].`)).toEqual(["locality-not-in-source"]);
+  });
+
+  it("passes the same sentences when they also cite the user's answer about where the server runs", () => {
+    expect(check(`The Ollama model runs locally, so question text never leaves our servers [${ollama}, ${whereId}].`, where)).toEqual([]);
+    expect(strictFails(`The Ollama model runs locally, so question text never leaves our servers [${ollama}, ${whereId}].`, where)).toBe(false);
+    expect(check(`The Ollama server runs locally [${ollama}] [${whereId}].`, where)).toEqual([]);
+  });
+
+  it("passes a sentence that only says the code uses the Ollama client", () => {
+    expect(check(`The app uses the Ollama client library [${ollama}].`)).toEqual([]);
+    expect(strictFails(`The app uses the Ollama client library [${ollama}].`)).toBe(false);
+  });
+
+  it("leaves alone locality wording that cites only facts with no such caveat", () => {
+    const api = evidence("express-pg");
+    const pg = idOf(api, (f) => f.kind === "data_store" && f.claimType === "observed");
+    expect(codes(`Data is stored on our servers [${pg}].`, api)).not.toContain("locality-not-in-source");
+    expect(codes(`Ticket text never leaves our servers [${pg}].`, api)).not.toContain("locality-not-in-source");
+    // A caveat about something else (LiteLLM's routing) is not a "doesn't read where it runs" caveat.
+    const router = evidenceOf({ "requirements.txt": "litellm==1.0.0\n", "app.py": "import litellm\n\ndef ask(q):\n    return litellm.completion(model=\"gpt-4o\", messages=[q])\n" });
+    const lite = idOf(router, (f) => f.subject === "LiteLLM" && f.kind === "ai_provider");
+    expect(codes(`The LiteLLM proxy is self-hosted [${lite}].`, router, emptyAnswers())).not.toContain("locality-not-in-source");
+  });
+
+  it("leaves an uncited sentence to the uncited rules", () => {
+    expect(check("The Ollama server runs locally.")).toEqual(["missing-reference"]);
+    expect(check("Question text never leaves our servers.")).not.toContain("locality-not-in-source");
+  });
+
+  it("near misses that aren't locality claims pass", () => {
+    for (const s of [
+      "The app calls Ollama from server code",
+      "The local Ollama client library is used from server code",
+      "Ollama is called with a local variable holding the question",
+    ]) expect(check(`${s} [${ollama}].`), s).toEqual([]);
+  });
+
+  it("docs/verify.md lists exactly the wordings the check uses", () => {
+    const doc = readFileSync(resolve(__dirname, "../docs/verify.md"), "utf8");
+    const row = doc.split("\n").find((l) => l.startsWith("| `locality-not-in-source` |"));
+    expect(row, "row in docs/verify.md").toBeDefined();
+    const listed = [...row!.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    expect(listed).toEqual(LOCALITY_WORDINGS);
   });
 });
 
