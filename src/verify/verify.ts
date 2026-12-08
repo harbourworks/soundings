@@ -26,6 +26,7 @@ export type IssueCode =
   | "absence-contradicts-source"
   | "presence-from-not-found"
   | "flow-not-in-source"
+  | "locality-not-in-source"
   | "unqualified-inference"
   | "low-confidence-fact"
   | "overclaim"
@@ -65,6 +66,11 @@ const NOT_VENDORS = new Set(
 );
 /** Wording that says data goes to someone: "sent to", "sends … to", "shared with", "passed to", "included in prompts". docs/verify.md lists these. */
 const SENT_TO = /\b(?:(?:send|sends|sent|sending|pass|passes|passed|passing|transmit|transmits|transmitted|transmitting|forward|forwards|forwarded|forwarding|upload|uploads|uploaded|uploading)\b(?:\s+[^\s.;:]+){0,8}?\s+to|(?:share|shares|shared|sharing)\b(?:\s+[^\s.;:]+){0,8}?\s+with|included\s+in\s+(?:\w+\s+)?prompts?)\b/gi;
+/** Wording that says data stays local or inside the project's own systems. docs/verify.md lists these, in this order. */
+export const LOCALITY_WORDINGS = ["runs locally", "run locally", "stays local", "stay local", "on-device", "on-premise", "on-premises", "on-prem", "self-hosted", "on our servers", "our own servers", "never leaves", "never leave", "does not leave", "do not leave", "doesn't leave", "don't leave", "stays on", "stay on"];
+const LOCALITY = new RegExp(`\\b(?:${LOCALITY_WORDINGS.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("'", "['’]")).join("|")})\\b`, "i");
+/** A fact that says the scan doesn't know where the thing it names runs (the Ollama caveat in the AI detector). */
+const LOCATION_UNKNOWN = /\bdoesn['’]t (?:read|know) where\b/i;
 const PROJECT_LANGUAGE = /\b(we|our|ours|the (?:app|application|system|service|platform|product|project|code|codebase)|this (?:app|application|system|service|platform|product))\b/i;
 
 interface Block {
@@ -213,7 +219,15 @@ export function verifyText(source: string, evidence: EvidenceFile, answers: Answ
       }
     }
 
-    // 4. How sure the source is must show in the wording.
+    // 4. Saying data stays local needs the user's answer when a cited fact says the scan doesn't know where it runs.
+    const locality = body.match(LOCALITY);
+    const unplaced = citedFacts.find((f) => LOCATION_UNKNOWN.test(f.claim));
+    if (locality && unplaced && !citesUser) {
+      const asked = evidence.unknowns.find((u) => u.relatedFacts.includes(unplaced.id) && /\bwhere\b/i.test(u.question));
+      add("error", "locality-not-in-source", b, `Says data stays local or on your own systems ("${locality[0]}"), but the cited fact says the scan doesn't read where ${unplaced.subject} runs. Cite your answer about where it runs${asked ? ` (${asked.id})` : ""}.`);
+    }
+
+    // 5. How sure the source is must show in the wording.
     if (citedFacts.some((f) => f.confidence === "low")) {
       add("error", "low-confidence-fact", b, "Cites a low-confidence fact. Those are for the user to confirm and must stay out of documents.");
     }
