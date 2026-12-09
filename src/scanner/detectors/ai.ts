@@ -26,6 +26,10 @@ interface ProviderSpec {
   caveat?: string;
   /** A question this provider raises besides its data-use one, linked to its facts. */
   question?: { key: string; topic: string; question: string; why: string };
+  /** The data-use question, when the default one (an account setting at the provider) doesn't fit. */
+  dataUse?: { question: string; why: string };
+  /** Where prompts go, as the data-flow claim says it. Defaults to "sent to <subject>". */
+  flowTo?: string;
 }
 
 const routerQuestion = (subject: string): ProviderSpec["question"] => ({
@@ -70,6 +74,11 @@ export const AI_PROVIDERS: ProviderSpec[] = [
       question: "Where does the Ollama server that this code calls run (on the same machine, on a server you run, or at a hosting provider), and who operates it?",
       why: "The scan doesn't read the server's address, and an address alone doesn't show who runs the server.",
     },
+    // A server you may run yourself has no provider account, so the data-use question doesn't assume one.
+    dataUse: {
+      question: "Is anything this code sends to the Ollama server kept, logged or used to train models, by you or by whoever runs the server for you?",
+      why: "That depends on who runs the server and how it is set up, which the code doesn't show.",
+    },
   },
   {
     id: "ai-provider/litellm",
@@ -77,8 +86,15 @@ export const AI_PROVIDERS: ProviderSpec[] = [
     packages: [],
     pyModules: ["litellm"],
     calls: { py: [["completion"], ["acompletion"]] },
+    library: "library",
     caveat: "LiteLLM sends requests on to model vendors chosen by model name and configuration, which the scan doesn't identify.",
     question: routerQuestion("LiteLLM"),
+    // The library is the code path, not where the data goes, and it has no account of its own to configure.
+    flowTo: "the app sends to models through the LiteLLM library",
+    dataUse: {
+      question: "Do the model vendors that this code reaches through LiteLLM keep what it sends them or use it to train models?",
+      why: "That depends on each vendor's terms and settings, which the code doesn't show.",
+    },
   },
   {
     id: "ai-provider/openrouter",
@@ -321,6 +337,14 @@ function payloadIn(f: JsFile, providers: ProviderSpec[]): { confidence: "high" |
   return best;
 }
 
+/** The data-flow claim: prompts "sent to" the provider, or the provider's own wording of where they go. */
+const flowClaim = (p: ProviderSpec, confidence: "high" | "medium") => {
+  const to = p.flowTo ?? `sent to ${p.subject}`;
+  return confidence === "high"
+    ? `Text taken from a request or function input is included in prompts ${to}.`
+    : `Variable content is included in prompts ${to}; its source isn't clear from the code.`;
+};
+
 const dataFlowDetector: Detector = {
   id: "data-flow/ai-request-payload",
   skipReason: (ctx: ScanContext) => (AI_PROVIDERS.some((p) => ctx.hasDep(...p.packages) || (p.pyModules.length > 0 && ctx.hasPyImport(...p.pyModules))) ? null : "no AI SDK in dependencies"),
@@ -338,10 +362,7 @@ const dataFlowDetector: Detector = {
         facts.push({
           kind: "data_flow",
           subject: p.subject,
-          claim:
-            payload.confidence === "high"
-              ? `Text taken from a request or function input is included in prompts sent to ${p.subject}.`
-              : `Variable content is included in prompts sent to ${p.subject}; its source isn't clear from the code.`,
+          claim: flowClaim(p, payload.confidence),
           attributes: { dataCategories: ["user-supplied content"], destination: p.subject, direction: "outbound" },
           confidence: payload.confidence,
           detector: "data-flow/ai-request-payload",
@@ -359,10 +380,7 @@ const dataFlowDetector: Detector = {
         facts.push({
           kind: "data_flow",
           subject: p.subject,
-          claim:
-            payload.confidence === "high"
-              ? `Text taken from a request or function input is included in prompts sent to ${p.subject}.`
-              : `Variable content is included in prompts sent to ${p.subject}; its source isn't clear from the code.`,
+          claim: flowClaim(p, payload.confidence),
           attributes: { dataCategories: ["user-supplied content"], destination: p.subject, direction: "outbound" },
           confidence: payload.confidence,
           detector: "data-flow/ai-request-payload",

@@ -102,4 +102,4 @@ The same finding in several files is reported once, with its locations, not once
 
 ## Questions the scan raises
 
-Where the code can't answer, the scan asks. A question appears only when a fact makes it relevant, and its ID (`UQ-…`) comes from its subject, so it stays the same between scans: data use at each AI provider, where an Ollama server runs, which vendors LiteLLM or OpenRouter route to, the hosting region or location of each data store, how long data is kept and deleted, and where a site with no back end is hosted.
+Where the code can't answer, the scan asks. A question appears only when a fact makes it relevant, and its ID (`UQ-…`) comes from its subject, so it stays the same between scans: data use at each AI provider (for Ollama and LiteLLM, which may have no provider account, whether what the code sends is kept or used to train models), where an Ollama server runs, which vendors LiteLLM or OpenRouter route to, the hosting region or location of each data store, how long data is kept and deleted, and where a site with no back end is hosted.
