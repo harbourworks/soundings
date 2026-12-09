@@ -20,18 +20,20 @@ export function unknownsFor(all: FactDraft[], unanalysed = false): UnknownDraft[
 
   const providers = [...new Set(facts.filter((f) => f.kind === "ai_provider").map((f) => f.subject))];
   for (const subject of providers) {
+    const spec = AI_PROVIDERS.find((p) => p.subject === subject);
     add({
       key: `${slug(subject)}-data-use`,
       topic: "AI provider data use",
-      question: `Is ${subject}'s data-retention or training opt-out configured on your account?`,
-      why: "This is an account setting at the provider, not something the code shows.",
+      // A local-model runtime or a library has no provider account, so it asks its own way.
+      question: spec?.dataUse?.question ?? `Is ${subject}'s data-retention or training opt-out configured on your account?`,
+      why: spec?.dataUse?.why ?? "This is an account setting at the provider, not something the code shows.",
       related: [
         { kind: "ai_provider", subject },
         { kind: "data_flow", subject },
       ],
     });
     // A local-model runtime or a router raises its own question: where the server runs, or which vendors it routes to.
-    const extra = AI_PROVIDERS.find((p) => p.subject === subject)?.question;
+    const extra = spec?.question;
     if (extra) add({ ...extra, related: [{ kind: "ai_provider", subject }, { kind: "data_flow", subject }] });
   }
 

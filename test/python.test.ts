@@ -174,12 +174,44 @@ describe("python detectors", () => {
   it("says LiteLLM and Ollama facts honestly, and asks what the code can't show", () => {
     const e = evidenceOf({ "a.py": "import litellm\nimport ollama\nx = [litellm, ollama]\n" });
     expect(e.facts.find((f) => f.subject === "LiteLLM")?.claim).toBe(
-      "The app uses the LiteLLM SDK from server code. LiteLLM sends requests on to model vendors chosen by model name and configuration, which the scan doesn't identify.",
+      "The app uses the LiteLLM library from server code. LiteLLM sends requests on to model vendors chosen by model name and configuration, which the scan doesn't identify.",
     );
     expect(e.facts.find((f) => f.subject === "Ollama")?.claim).toBe(
       "The app uses the Ollama client library from server code. The scan doesn't read where the Ollama server it talks to runs: it can be this machine or another one.",
     );
     expect(e.unknowns.map((u) => u.id)).toEqual(["UQ-litellm-data-use", "UQ-litellm-routed-vendors", "UQ-ollama-data-use", "UQ-ollama-server-location"]);
+  });
+
+  it("asks about data use at Ollama and LiteLLM without assuming a provider account (issue #53)", () => {
+    const e = evidenceOf({ "a.py": "import litellm\nimport ollama\nimport openai\nx = [litellm, ollama, openai]\n" });
+    const q = (id: string) => e.unknowns.find((u) => u.id === id)!;
+    expect([q("UQ-ollama-data-use").question, q("UQ-ollama-data-use").why]).toEqual([
+      "Is anything this code sends to the Ollama server kept, logged or used to train models, by you or by whoever runs the server for you?",
+      "That depends on who runs the server and how it is set up, which the code doesn't show.",
+    ]);
+    expect([q("UQ-litellm-data-use").question, q("UQ-litellm-data-use").why]).toEqual([
+      "Do the model vendors that this code reaches through LiteLLM keep what it sends them or use it to train models?",
+      "That depends on each vendor's terms and settings, which the code doesn't show.",
+    ]);
+    for (const id of ["UQ-ollama-data-use", "UQ-litellm-data-use"]) {
+      expect(`${q(id).question} ${q(id).why}`, id).not.toMatch(/account/i);
+      // Still the data-use question, so the training answer in documents picks it up.
+      expect(q(id).topic, id).toBe("AI provider data use");
+    }
+    // Hosted providers keep their wording: they do have an account to configure.
+    expect(q("UQ-openai-data-use").question).toBe("Is OpenAI's data-retention or training opt-out configured on your account?");
+  });
+
+  it("says prompts go through the LiteLLM library, not to LiteLLM (issue #53)", () => {
+    const flowClaim = (code: string) => evidenceOf({ "a.py": code }).facts.filter((f) => f.kind === "data_flow").map((f) => f.claim);
+    const traced = "import litellm\n\ndef ask(q):\n    return litellm.completion(model='gpt-4o', messages=[{'role': 'user', 'content': q}])\n";
+    expect(flowClaim(traced)).toEqual(["Text taken from a request or function input is included in prompts the app sends to models through the LiteLLM library."]);
+    const untraced = "import litellm\n\nq = load()\nr = litellm.completion(model='gpt-4o', messages=[{'role': 'user', 'content': q}])\n";
+    expect(flowClaim(untraced)).toEqual(["Variable content is included in prompts the app sends to models through the LiteLLM library; its source isn't clear from the code."]);
+    for (const c of [...flowClaim(traced), ...flowClaim(untraced)]) expect(c).not.toMatch(/\bto LiteLLM\b/);
+    // Ollama is a server the code sends to, so its flow claim is unchanged.
+    const ollama = "import ollama\n\ndef ask(q):\n    return ollama.chat(model='llama3', messages=[{'role': 'user', 'content': q}])\n";
+    expect(flowClaim(ollama)).toEqual(["Text taken from a request or function input is included in prompts sent to Ollama."]);
   });
 
   it("ignores Ollama and LiteLLM in comments, docstrings, strings and test files", () => {
