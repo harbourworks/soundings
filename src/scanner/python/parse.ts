@@ -348,6 +348,8 @@ export function aiPayload(
 
   for (const c of calls) {
     if (!AI_CALL_TAILS.some((t) => callEndsWith(c.chain, t)) && !ownTails.some((t) => c.chain.length > t.length && callEndsWith(c.chain, t))) continue;
+    // A dotted tail needs a receiver: a bare `messages.create(...)` or `chat.completions.create(...)` is the project's own object (#57).
+    if (c.chain.length > 1 && AI_CALL_TAILS.some((t) => t.length === c.chain.length && callEndsWith(c.chain, t))) continue;
     // A bare `generate_text(...)` is the SDK's only when imported from it by that name and not defined in the file.
     if (c.chain.length === 1 && (!sdkNames.has(c.chain[0]!) || defined.has(c.chain[0]!))) continue;
     const roots = new Set<string>();

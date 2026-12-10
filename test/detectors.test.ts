@@ -522,6 +522,56 @@ describe("data flow to AI providers", () => {
     });
   });
 
+  // #57: a generic tail (`messages.create`) counts only on a receiver, so a project object named like an SDK namespace is not a model call.
+  describe("a call tail on its own, without a client", () => {
+    const flows = (files: Record<string, string>, deps = ["openai"]) => evidenceOf({ "package.json": pkg(deps), ...files }).facts.filter((f) => f.kind === "data_flow");
+
+    it("does not take a database call on a local messages object for a model call (the issue's reproduction)", () => {
+      const chat = `import OpenAI from "openai";\nimport { messages } from "./db";\n\nconst client = new OpenAI();\n\nexport async function save(userText: string) {\n  await messages.create({ content: userText });\n  return client.responses.create({ model: "gpt-4o-mini", input: "Say hi." });\n}\n`;
+      const db = `export const messages = {\n  create: async (row: { content: string }) => row,\n};\n`;
+      expect(flows({ "src/chat.ts": chat, "src/db.ts": db })).toEqual([]);
+    });
+
+    it("does not read any bare generic tail on a local object as a model call, whatever the argument", () => {
+      for (const call of [
+        `messages.create({ content: userText })`,
+        `messages.stream({ content: userText })`,
+        `responses.create({ input: userText })`,
+        `completions.create({ prompt: userText })`,
+        `embeddings.create({ input: userText })`,
+        `chat.complete({ messages: [{ role: "user", content: userText }] })`,
+        `chat.stream({ text: userText })`,
+        `generateContent({ contents: userText })`,
+        `messages["create"]({ content: userText })`,
+      ]) {
+        const local = `import OpenAI from "openai";\nimport { messages, responses, completions, embeddings, chat, generateContent } from "./store";\nexport const client = new OpenAI();\nexport function save(userText: string) {\n  return ${call};\n}\n`;
+        expect(flows({ "src/save.ts": local }), call).toEqual([]);
+      }
+    });
+
+    it("does not take a local chat.completions object for OpenAI's API", () => {
+      const local = `import OpenAI from "openai";\nexport const client = new OpenAI();\nconst chat = { completions: { create: (x: unknown) => x } };\nexport const save = (userText: string) => chat.completions.create({ messages: [{ role: "user", content: userText }] });\n`;
+      expect(flows({ "src/save.ts": local })).toEqual([]);
+    });
+
+    it("still flags the same calls on a client", () => {
+      const at = (file: string, deps: string[]) =>
+        evidenceOf({ "package.json": pkg(deps), "src/ai.ts": file })
+          .facts.filter((f) => f.kind === "data_flow")
+          .map((f) => `${f.subject}|${f.confidence}|${f.locations.map((l) => l.line).join(",")}`);
+      const anthropic = `import Anthropic from "@anthropic-ai/sdk";\nconst client = new Anthropic();\nexport function ask(userText: string) {\n  return client.messages.create({ model: "m", max_tokens: 10, messages: [{ role: "user", content: userText }] });\n}\n`;
+      expect(at(anthropic, ["@anthropic-ai/sdk"])).toEqual(["Anthropic|high|4"]);
+      const responses = `import OpenAI from "openai";\nconst client = new OpenAI();\nexport function ask(userText: string) {\n  return client.responses.create({ model: "m", input: userText });\n}\n`;
+      expect(at(responses, ["openai"])).toEqual(["OpenAI|high|4"]);
+      const completions = `import OpenAI from "openai";\nconst client = new OpenAI();\nexport function ask(userText: string) {\n  return client.chat.completions.create({ model: "m", messages: [{ role: "user", content: userText }] });\n}\n`;
+      expect(at(completions, ["openai"])).toEqual(["OpenAI|high|4"]);
+      const onThis = `import Anthropic from "@anthropic-ai/sdk";\nexport class Assistant {\n  private client = new Anthropic();\n  ask(userText: string) {\n    return this.client.messages.create({ model: "m", max_tokens: 10, messages: [{ role: "user", content: userText }] });\n  }\n}\n`;
+      expect(at(onThis, ["@anthropic-ai/sdk"])).toEqual(["Anthropic|high|5"]);
+      expect(at(responses.replace("client.responses.create(", 'client["responses"]["create"]('), ["openai"])).toEqual(["OpenAI|high|4"]);
+      expect(at(anthropic.replace("const client = new Anthropic();\n", 'import { getClient } from "./client";\n').replace("return client.", "return getClient()."), ["@anthropic-ai/sdk"])).toEqual(["Anthropic|high|4"]);
+    });
+  });
+
   describe("a prompt passed positionally to Gemini's generateContent", () => {
     const gHead = `import { GoogleGenerativeAI } from "@google/generative-ai";\nconst genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY ?? "");\nconst model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });\n`;
     const flows = (files: Record<string, string>, deps = ["@google/generative-ai"]) =>

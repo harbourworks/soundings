@@ -145,6 +145,27 @@ describe("python detectors", () => {
     expect(flow("import google.generativeai as palm\n\ndef handle(question):\n    return palm.generate_text(prompt=question)\n")).toEqual(["Google AI|high|4"]);
   });
 
+  it("does not take a call on a local object named like an SDK namespace for a model call (#57)", () => {
+    const flow = (code: string) => evidenceOf({ "app/chat.py": code }).facts.filter((f) => f.kind === "data_flow").map((f) => `${f.subject}|${f.confidence}|${f.locations?.[0]?.line}`);
+    const head = "from openai import OpenAI\nfrom .db import messages, responses, chat, embeddings\n\nclient = OpenAI()\n\n";
+    for (const call of [
+      "messages.create(content=user_text)",
+      "messages.stream(content=user_text)",
+      "responses.create(input=user_text)",
+      "embeddings.create(input=user_text)",
+      "chat.complete(messages=[{'role': 'user', 'content': user_text}])",
+      "chat.completions.create(messages=[{'role': 'user', 'content': user_text}])",
+    ]) {
+      expect(flow(`${head}def save(user_text):\n    ${call}\n    return client.responses.create(model='gpt-4o-mini', input='Say hi.')\n`), call).toEqual([]);
+    }
+    // The same calls on a client are still read.
+    expect(flow(`${head}def ask(user_text):\n    return client.responses.create(model='m', input=user_text)\n`)).toEqual(["OpenAI|high|7"]);
+    expect(flow(`${head}def ask(user_text):\n    return client.chat.completions.create(model='m', messages=[{'role': 'user', 'content': user_text}])\n`)).toEqual(["OpenAI|high|7"]);
+    expect(flow(`${head}class Bot:\n    def ask(self, user_text):\n        return self.client.chat.completions.create(model='m', messages=[{'role': 'user', 'content': user_text}])\n`)).toEqual(["OpenAI|high|8"]);
+    const anthropic = "import anthropic\nclient = anthropic.Anthropic()\n\ndef ask(user_text):\n    return client.messages.create(model='m', max_tokens=10, messages=[{'role': 'user', 'content': user_text}])\n";
+    expect(flow(anthropic)).toEqual(["Anthropic|high|5"]);
+  });
+
   it("reads generate_content positionally only in files that import Google's SDK (near-miss)", () => {
     const flow = (code: string) => evidenceOf({ "main.py": code }).facts.filter((f) => f.kind === "data_flow").map((f) => `${f.subject}|${f.confidence}|${f.locations?.[0]?.line}`);
     const seo = 'from openai import OpenAI\n\nclient = OpenAI()\n\n\ndef tagline():\n    r = client.chat.completions.create(model="gpt-4o-mini", messages=[{"role": "user", "content": "Write a tagline."}])\n    return r.choices[0].message.content\n\n\ndef page(slug):\n    return pages.generate_content(slug)\n';
