@@ -35,6 +35,7 @@
     { "kind": "ai_provider", "subject": "Anthropic", "file": "app/notes.py", "contains": "# import anthropic", "why": "A commented-out import in a design note, and a docstring saying it is not used." },
     { "kind": "third_party_service", "subject": "Stripe", "file": "app/notes.py", "contains": "# import stripe", "why": "A commented-out import; the docstring says Stripe is not used." },
     { "kind": "data_store", "subject": "SQL database (SQLAlchemy)", "file": "app/pool.py", "contains": "create_async_engine", "why": "SQLAlchemy is how the code reaches PostgreSQL. It is reported as the specific engine, not as a second, generic store." },
-    { "kind": "data_flow", "subject": "AWS Bedrock", "file": "app/fallback.py", "contains": "def generate_text", "why": "The project's own generate_text helper, defined in the file and not imported from an SDK. It formats text and sends nothing to a model." }
+    { "kind": "data_flow", "subject": "AWS Bedrock", "file": "app/fallback.py", "contains": "def generate_text", "why": "The project's own generate_text helper, defined in the file and not imported from an SDK. It formats text and sends nothing to a model." },
+    { "kind": "data_flow", "subject": "AWS Bedrock", "file": "app/fallback.py", "contains": "return messages.create(content=question)", "why": "A call on the project's own message log, named like an SDK namespace (#57). messages.create with no client in front is not a model call." }
   ]
 }

@@ -14,3 +14,21 @@ def generate_text(prompt: str) -> str:
 
 def label_fallback(question: str) -> str:
     return generate_text(prompt=question)
+
+
+# The project's own message log, named like an SDK namespace. messages.create stores a row and calls no model.
+class MessageLog:
+    def __init__(self) -> None:
+        self.rows: list[dict] = []
+
+    def create(self, content: str) -> dict:
+        row = {"content": content}
+        self.rows.append(row)
+        return row
+
+
+messages = MessageLog()
+
+
+def record_fallback(question: str) -> dict:
+    return messages.create(content=question)

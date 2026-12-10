@@ -175,30 +175,32 @@ function aiProviderDetector(spec: ProviderSpec): Detector {
   };
 }
 
-/** Calls that send a prompt or input to a model. */
+/**
+ * Calls that send a prompt or input to a model. Each counts only on a receiver (`client.messages.create(…)`,
+ * `this.client.images.generate(…)`): the SDK is always called through a client, so a bare `messages.create(…)`,
+ * `images.generate(…)` or `chat.completions.create(…)` is the project's own object, even in a file that imports an SDK.
+ * See `isAiCallChain`.
+ */
 const AI_CALL_TAILS: string[][] = [
   ["chat", "completions", "create"],
   ["chat", "completions", "stream"],
+  ["chat", "completions", "parse"],
   ["responses", "create"],
+  ["responses", "parse"],
   ["completions", "create"],
   ["embeddings", "create"],
   ["messages", "create"],
   ["messages", "stream"],
+  ["images", "generate"],
+  ["images", "edit"],
   ["generateContent"],
   ["generateContentStream"],
   ["chat", "complete"],
   ["chat", "stream"],
 ];
-/**
- * Calls whose method names (`parse`, `generate`, `edit`) are common in ordinary code, so they count
- * only on a receiver (`client.images.generate(…)`): a bare `images.generate(…)` is the project's own object.
- */
-const AI_CALL_TAILS_ON_CLIENT: string[][] = [
-  ["chat", "completions", "parse"],
-  ["responses", "parse"],
-  ["images", "generate"],
-  ["images", "edit"],
-];
+/** A chain ends in one of `AI_CALL_TAILS` with something before it, and is not itself a whole tail (`chat.completions.create`). */
+const isAiCallChain = (chain: string[]): boolean =>
+  AI_CALL_TAILS.some((t) => chain.length > t.length && endsWith(chain, t)) && !AI_CALL_TAILS.some((t) => chain.length === t.length && endsWith(chain, t));
 const AI_CALL_FUNCTIONS = new Set(["generateText", "streamText", "generateObject", "streamObject", "embed", "embedMany"]);
 /**
  * The module that exports `AI_CALL_FUNCTIONS`. A bare call counts only when its name is imported from it:
@@ -288,8 +290,7 @@ function payloadIn(f: JsFile, providers: ProviderSpec[]): { confidence: "high" |
   const sends: Array<{ args: Node[]; line?: number; positional?: boolean; input?: boolean }> = [];
   for (const call of calls(f.ast)) {
     const isAiCall =
-      (call.chain !== null && AI_CALL_TAILS.some((t) => endsWith(call.chain, t))) ||
-      (call.chain !== null && AI_CALL_TAILS_ON_CLIENT.some((t) => call.chain!.length > t.length && endsWith(call.chain, t))) ||
+      (call.chain !== null && isAiCallChain(call.chain)) ||
       (call.chain !== null && call.chain.length === 1 && call.node.type === "CallExpression" && AI_CALL_FUNCTIONS.has(fnScope(call.chain[0]!, call.node.callee) ?? "")) ||
       (call.chain !== null && ownTails.some((t) => call.chain!.length > t.length && endsWith(call.chain, t)));
     // `model.invoke(…)` on a LangChain model built in this file: its first argument is the input itself.
