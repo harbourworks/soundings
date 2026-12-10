@@ -2,6 +2,16 @@
 
 All notable changes to soundings-cli. Versions follow [semantic versioning](https://semver.org); while it's 0.x, a minor version can change behaviour.
 
+## 0.5.0 (10 December 2026)
+
+LangChain provider packages are recognised, `verify` catches "runs locally" claims the code can't support, and the Ollama, LiteLLM and Vercel AI SDK wording is more exact.
+
+- **LangChain provider packages** are detected as the provider they belong to: `@langchain/openai`, `@langchain/anthropic`, `@langchain/google-genai`, `@langchain/mistralai`, `@langchain/cohere`, `@langchain/groq` and `@langchain/aws` in JavaScript/TypeScript, and `langchain_groq` in Python (so `@langchain/groq` is reported as Groq, with the usual data-use question). Packages that name no provider (`@langchain/core`, `langchain`, `@langchain/community`, and Python `langchain` and `langchain_community`) are not reported, even when a class imported from them is named after a provider. Anything from `@langchain/openai`, including `AzureChatOpenAI`, is reported as OpenAI. In JavaScript/TypeScript, a model's `invoke` and `stream` are traced as prompts sent to the provider when the model is built in the same file with `new` from a class imported by name from one of those packages (`const model = new ChatGroq(…)`, then `model.invoke(text)`). Not traced yet: Python LangChain calls, a model in a chain (`prompt.pipe(model).invoke(…)`), kept on an object, built from a namespace import or passed in from another file.
+- **`soundings verify`** fails a sentence that says data stays local or on your own systems ("runs locally", "self-hosted", "never leaves our servers", "on-premises" and the like) when it cites a fact saying the scan doesn't know where the service runs (today, the Ollama fact), unless the sentence also cites one of your answers (`locality-not-in-source`). The message points to the question to answer (`UQ-ollama-server-location`). A draft that passed before can now fail.
+- **Ollama and LiteLLM data-use questions** no longer assume a provider account. `UQ-ollama-data-use` now asks whether anything the code sends to the Ollama server is kept, logged or used to train models, by you or by whoever runs it, and `UQ-litellm-data-use` asks whether the model vendors reached through LiteLLM keep what it sends or use it for training. The question IDs are unchanged, so saved answers still apply.
+- **LiteLLM claims** say "the LiteLLM library" instead of "the LiteLLM SDK", and its data-flow claim now says prompts are ones "the app sends to models through the LiteLLM library" rather than "sent to LiteLLM". Fact IDs are unchanged.
+- **Vercel AI SDK claims** no longer say "Vercel AI SDK SDK": "The app uses the Vercel AI SDK from server code." The browser-exposure fact's subject still reads "Vercel AI SDK SDK in browser code", so that its ID stays the same.
+
 ## 0.4.0 (5 December 2026)
 
 SQLite, TypeORM, Knex and Sequelize are recognised, so a project that uses them is no longer reported as "No database found".
