@@ -6,6 +6,7 @@ import { excluder, walk } from "../core/walk.js";
 import { VERSION } from "../version.js";
 import { buildContext } from "./context.js";
 import { describeUnsupported, isSignificant, unsupportedCode } from "./coverage.js";
+import { declaredAiPackages } from "./detectors/ai.js";
 import { DETECTORS } from "./detectors/index.js";
 import { projectInfo } from "./project-info.js";
 import { unknownsFor } from "./unknowns.js";
@@ -17,8 +18,12 @@ const ABSENCES: Array<{ kind: FactDraft["kind"]; subject: string; detector: stri
   { kind: "auth", subject: "No sign-in found", detector: "auth/none-found", claim: "No sign-in library or provider call from the supported list was found in the project." },
 ];
 
-function absences(found: FactDraft[]): FactDraft[] {
-  return ABSENCES.filter((a) => !found.some((f) => f.kind === a.kind && f.claimType !== "not-found")).map((a) => ({
+/**
+ * "Not found" facts for the kinds nothing was found for. No AI absence is claimed while a supported AI package is
+ * declared but unused (`declaredAi`): the scan can't rule that use out, so it asks instead (see `unknownsFor`).
+ */
+function absences(found: FactDraft[], declaredAi: string[]): FactDraft[] {
+  return ABSENCES.filter((a) => !found.some((f) => f.kind === a.kind && f.claimType !== "not-found") && !(a.kind === "ai_provider" && declaredAi.length > 0)).map((a) => ({
     kind: a.kind,
     subject: a.subject,
     claim: a.claim,
@@ -143,8 +148,10 @@ export function scan(opts: ScanOptions): ScanOutcome {
   // These are "not found" facts at medium confidence: the supported list is all the scan can rule out.
   const unsupported = unsupportedCode(files);
   const unanalysed = isSignificant(unsupported);
+  // AI packages in the manifest that no product code was seen importing.
+  const declaredAi = facts.some((f) => f.kind === "ai_provider") ? [] : declaredAiPackages(ctx);
   if (!unanalysed) {
-    for (const a of absences(facts)) {
+    for (const a of absences(facts, declaredAi)) {
       detectorsRun.push(a.detector);
       facts.push(a);
     }
@@ -160,7 +167,7 @@ export function scan(opts: ScanOptions): ScanOutcome {
     project: info,
     scan: { filesScanned: files.length, filesSkipped: skippedLarge.length, detectorsRun, detectorsSkipped, unsupported },
     facts: merged,
-    unknowns: [...unknownsFor(merged, unanalysed), ...(unanalysed ? [unanalysedQuestion(unsupported)] : [])],
+    unknowns: [...unknownsFor(merged, unanalysed, declaredAi), ...(unanalysed ? [unanalysedQuestion(unsupported)] : [])],
     findings,
   });
 

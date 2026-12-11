@@ -108,6 +108,12 @@ export const AI_PROVIDERS: ProviderSpec[] = [
   { id: "ai-provider/vercel-ai-sdk", subject: "Vercel AI SDK", packages: ["ai"], pyModules: [], library: "" },
 ];
 
+/**
+ * Supported AI packages the product declares: dependency names in a package.json outside tests, specs and fixtures,
+ * which the provider detectors' own code reading leaves out too. Text elsewhere in a manifest, or in code, is not a declaration.
+ */
+export const declaredAiPackages = (ctx: ScanContext): string[] => [...new Set(AI_PROVIDERS.flatMap((p) => p.packages).filter((pkg) => ctx.hasProductDep(pkg)))];
+
 /** The subject followed by its library word ("OpenAI SDK"), or the subject alone when the word is empty. */
 export const libraryName = (spec: ProviderSpec, word = spec.library ?? "SDK") => (spec.library === "" || word === "" ? spec.subject : `${spec.subject} ${word}`);
 

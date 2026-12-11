@@ -11,7 +11,7 @@ cleanupProjects();
 
 const ROOT = resolve(__dirname, "../fixtures");
 const NOW = new Date("2026-11-11T11:30:00Z");
-const names = ["notes-saas", "express-pg", "static-site", "fastapi-rag", "next-prisma", "hono-drizzle", "django-pg"];
+const names = ["notes-saas", "express-pg", "static-site", "fastapi-rag", "next-prisma", "hono-drizzle", "django-pg", "fetch-ai"];
 
 describe.each(names)("scanning the %s fixture", (name) => {
   const key = AnswerKey.parse(JSON.parse(readFileSync(join(ROOT, "expected", `${name}.json`), "utf8")));
@@ -136,5 +136,99 @@ describe("Seaworthy findings", () => {
 
   it("rejects a malformed report", () => {
     expect(() => scan({ root: join(ROOT, "apps", "static-site"), seaworthy: { findings: [{ ruleId: "nope", severity: "high" }] } })).toThrow();
+  });
+});
+
+describe("an AI SDK declared in package.json but never imported", () => {
+  const ai = (files: Record<string, string>) => {
+    const { evidence } = scan({ root: project(files), now: NOW });
+    return {
+      noneFound: evidence.facts.some((f) => f.detector === "ai-provider/none-found"),
+      providers: evidence.facts.filter((f) => f.kind === "ai_provider" && f.claimType !== "not-found").map((f) => f.subject),
+      question: evidence.unknowns.find((u) => u.id === "UQ-ai-sdk-declared-unused")?.question ?? null,
+    };
+  };
+  const deps = (dependencies: Record<string, string>, extra: Record<string, unknown> = {}) => JSON.stringify({ name: "demo", ...extra, dependencies });
+
+  it("asks which providers the app sends data to instead of claiming none was found", () => {
+    const r = ai({ "package.json": deps({ next: "14.2.0", "groq-sdk": "^1.2.1" }), "src/llm.ts": `export const ask = (t: string) => fetch("https://example.test", { method: "POST", body: t });\n` });
+    expect(r.noneFound).toBe(false);
+    expect(r.providers).toEqual([]);
+    expect(r.question).toBe("The project declares the package groq-sdk but no use of it was read. Which AI providers, if any, does it send data to?");
+  });
+
+  it("names every declared AI package once, in a stable order", () => {
+    const r = ai({ "package.json": deps({ openai: "1", "@langchain/groq": "1", "groq-sdk": "1" }), "packages/web/package.json": deps({ openai: "1" }) });
+    expect(r.noneFound).toBe(false);
+    expect(r.question).toBe("The project declares the packages openai, groq-sdk and @langchain/groq but no use of them was read. Which AI providers, if any, does it send data to?");
+  });
+
+  it("counts a devDependency as declared, the same way the provider detectors do", () => {
+    const r = ai({ "package.json": JSON.stringify({ name: "demo", devDependencies: { "@anthropic-ai/sdk": "1" } }) });
+    expect(r.noneFound).toBe(false);
+    expect(r.question).toMatch(/declares the package @anthropic-ai\/sdk but/);
+  });
+
+  it("asks when the SDK is imported only in a test file", () => {
+    const r = ai({ "package.json": deps({ openai: "1" }), "test/ai.test.ts": `import OpenAI from "openai";\nexport const c = new OpenAI();\n` });
+    expect(r.providers).toEqual([]);
+    expect(r.question).toMatch(/declares the package openai but/);
+  });
+
+  it("raises no question and reports the provider when the SDK is imported", () => {
+    const r = ai({ "package.json": deps({ "groq-sdk": "1", openai: "1" }), "src/ai.ts": `import Groq from "groq-sdk";\nexport const g = new Groq();\n` });
+    expect(r.providers).toEqual(["Groq"]);
+    expect(r.noneFound).toBe(false);
+    expect(r.question).toBeNull();
+  });
+
+  it("still says none was found when an AI package is only named in a comment, a string or other package.json text", () => {
+    const r = ai({
+      "package.json": deps({ next: "14.2.0" }, { description: "We removed openai and groq-sdk.", scripts: { note: "echo @anthropic-ai/sdk" }, keywords: ["openai"] }),
+      "src/options.ts": `// import OpenAI from "openai";\nexport const NOTE = "Install groq-sdk if needed";\nexport const DEP = { "@anthropic-ai/sdk": "1" };\n`,
+    });
+    expect(r.noneFound).toBe(true);
+    expect(r.question).toBeNull();
+  });
+
+  it("still says none was found for packages that only start with an AI package's name", () => {
+    const r = ai({ "package.json": deps({ "openai-edge": "1", "@langchain/groq-extra": "1", "aide": "1" }) });
+    expect(r.noneFound).toBe(true);
+    expect(r.question).toBeNull();
+  });
+
+  it("doesn't count a package.json inside tests or fixtures as the product's own", () => {
+    const r = ai({
+      "package.json": deps({ next: "14.2.0" }),
+      "fixtures/apps/chat/package.json": deps({ openai: "1" }),
+      "test/fixtures/bot/package.json": deps({ "groq-sdk": "1" }),
+      "e2e/package.json": deps({ "@anthropic-ai/sdk": "1" }),
+    });
+    expect(r.noneFound).toBe(true);
+    expect(r.question).toBeNull();
+  });
+
+  it("counts a package.json in a workspace package as the product's own", () => {
+    const r = ai({ "package.json": deps({}), "packages/api/package.json": deps({ "@anthropic-ai/sdk": "1" }) });
+    expect(r.noneFound).toBe(false);
+    expect(r.question).toMatch(/declares the package @anthropic-ai\/sdk but/);
+  });
+
+  it("names the Vercel AI SDK's package plainly, so a short name still reads as a package", () => {
+    const r = ai({ "package.json": deps({ ai: "4.0.0", next: "14.2.0" }) });
+    expect(r.noneFound).toBe(false);
+    expect(r.question).toBe("The project declares the package ai but no use of it was read. Which AI providers, if any, does it send data to?");
+  });
+
+  it("leaves Python projects as they were: requirement files are not read for this", () => {
+    const r = ai({ "requirements.txt": "openai==1.0.0\nfastapi\n", "app/main.py": "import os\n" });
+    expect(r.noneFound).toBe(true);
+    expect(r.question).toBeNull();
+  });
+
+  it("asks alongside the unread-code question when most of the project isn't read", () => {
+    const go = Object.fromEntries([1, 2, 3].map((i) => [`svc/f${i}.go`, "package main\n"]));
+    const { evidence } = scan({ root: project({ "package.json": deps({ openai: "1" }), ...go }), now: NOW });
+    expect(evidence.unknowns.map((u) => u.id).sort()).toEqual(["UQ-ai-sdk-declared-unused", "UQ-unanalysed-code"]);
   });
 });

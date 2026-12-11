@@ -8,15 +8,31 @@ const slug = (s: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
 
+/** The question raised when an AI package is declared in package.json but never imported. Becomes `UQ-ai-sdk-declared-unused`. */
+const DECLARED_AI_KEY = "ai-sdk-declared-unused";
+
+/** "a", "a and b", "a, b and c". */
+const joinNames = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+
 /**
  * What the code can't tell us, turned into questions. Each question is raised only when a fact
  * makes it relevant, and its ID comes from its subject so it stays the same between scans.
  */
-export function unknownsFor(all: FactDraft[], unanalysed = false): UnknownDraft[] {
+export function unknownsFor(all: FactDraft[], unanalysed = false, declaredAi: string[] = []): UnknownDraft[] {
   // A "not found" fact is the absence of something; it never makes a question relevant.
   const facts = all.filter((f) => f.claimType !== "not-found");
   const out = new Map<string, UnknownDraft>();
   const add = (u: UnknownDraft) => out.set(u.key, u);
+
+  // A supported AI package is declared but no product code imports it: the scan can neither report it nor rule AI out.
+  if (declaredAi.length > 0 && !facts.some((f) => f.kind === "ai_provider")) {
+    add({
+      key: DECLARED_AI_KEY,
+      topic: "AI providers",
+      question: `The project declares the ${declaredAi.length === 1 ? "package" : "packages"} ${joinNames(declaredAi)} but no use of ${declaredAi.length === 1 ? "it" : "them"} was read. Which AI providers, if any, does it send data to?`,
+      why: "The scan reads imports, not package lists. A declared package that no product code imports doesn't show whether the app uses it, or reaches an AI provider some other way.",
+    });
+  }
 
   const providers = [...new Set(facts.filter((f) => f.kind === "ai_provider").map((f) => f.subject))];
   for (const subject of providers) {

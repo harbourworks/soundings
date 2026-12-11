@@ -93,9 +93,24 @@ export function unanalysed(ctx: AnswerCtx, d: Draft): void {
   if (u) unknownAnswer(ctx, d, u, "Parts of the project the scan did not read");
 }
 
-/** The "not found" sentence for a detector or, when the scan couldn't see everything, the question about unread code. */
+/**
+ * The question the scan raises instead of a detector's "not found" fact when it can't rule the thing out: an AI
+ * package declared in package.json but never imported. Your answer, or the question; never an assumed "no".
+ */
+export function declaredUnused(ctx: AnswerCtx, d: Draft, detector: string): void {
+  const u = detector === "ai-provider/none-found" ? ctx.evidence.unknowns.find((x) => x.id === "UQ-ai-sdk-declared-unused") : undefined;
+  if (u) unknownAnswer(ctx, d, u, "AI providers");
+}
+
+/**
+ * The "not found" sentence for a detector or, when there is none, the questions the scan asked instead: about a
+ * declared but unused AI package, and about code it couldn't read.
+ */
 export function noneFound(ctx: AnswerCtx, d: Draft, detector: string): void {
   const s = absenceSentence(ctx, detector);
   if (s) d.sentences.push(s);
-  else unanalysed(ctx, d);
+  else {
+    declaredUnused(ctx, d, detector);
+    unanalysed(ctx, d);
+  }
 }

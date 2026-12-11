@@ -46,4 +46,4 @@ How sure the scan is shows in the wording. A fact the code states is said plainl
 
 ## "Not found" facts
 
-So that an answer like "we don't use AI" has something honest to cite, the scan records a medium-confidence "not found" fact when it finds no AI provider, database, sign-in method, request-body logging or browser-exposed secret. They are limited to the supported technologies, which is why they are never `high` confidence.
+So that an answer like "we don't use AI" has something honest to cite, the scan records a medium-confidence "not found" fact when it finds no AI provider, database, sign-in method, request-body logging or browser-exposed secret. They are limited to the supported technologies, which is why they are never `high` confidence. No AI provider absence is recorded while a supported AI package is declared in `package.json` but never imported; the scan asks which AI providers the app sends data to instead, and that question is used wherever the answers and documents would otherwise have said "not found".

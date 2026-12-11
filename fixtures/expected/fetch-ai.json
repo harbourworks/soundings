@@ -1,0 +1,97 @@
+{
+  "fixture": "fetch-ai",
+  "project": {
+    "languages": [
+      "typescript"
+    ],
+    "frameworks": [
+      "nextjs"
+    ]
+  },
+  "facts": [
+    {
+      "kind": "secret_handling",
+      "subject": "Hard-coded keys",
+      "detector": "secrets/hardcoded-patterns",
+      "key": "project",
+      "files": [
+        "package.json"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "kind": "client_side_exposure",
+      "subject": "Browser-exposed secrets",
+      "detector": "client-exposure/public-secret-name",
+      "key": "project",
+      "files": [
+        "package.json"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "kind": "data_store",
+      "subject": "No database found",
+      "detector": "data-store/none-found",
+      "key": "project",
+      "files": [
+        "package.json"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "kind": "auth",
+      "subject": "No sign-in found",
+      "detector": "auth/none-found",
+      "key": "project",
+      "files": [
+        "package.json"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "kind": "logging",
+      "subject": "Request-body logging",
+      "detector": "logging/request-body",
+      "key": "project",
+      "files": [
+        "package.json"
+      ],
+      "confidence": "medium"
+    }
+  ],
+  "unknowns": [
+    "ai-sdk-declared-unused",
+    "hosting-location"
+  ],
+  "decoys": [
+    {
+      "kind": "ai_provider",
+      "subject": "No AI provider found",
+      "file": "package.json",
+      "contains": "\"groq-sdk\"",
+      "why": "groq-sdk is a declared dependency that the product code never imports, so the scan can't rule out AI use. It asks instead of claiming none was found."
+    },
+    {
+      "kind": "ai_provider",
+      "subject": "Groq",
+      "file": "test/llm.test.ts",
+      "contains": "from \"groq-sdk\"",
+      "why": "Imported only in a test file, which is not how the product runs."
+    },
+    {
+      "kind": "ai_provider",
+      "subject": "OpenAI",
+      "file": "src/options.ts",
+      "contains": "import OpenAI from \"openai\"",
+      "why": "An import inside a comment, and openai named in the package description, are not dependencies or uses."
+    },
+    {
+      "kind": "ai_provider",
+      "subject": "Mistral",
+      "file": "src/options.ts",
+      "contains": "@mistralai/mistralai",
+      "why": "Named in a string and in a package script, not declared as a dependency or imported."
+    }
+  ]
+}

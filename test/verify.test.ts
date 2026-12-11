@@ -259,6 +259,15 @@ describe("each kind of bad output is rejected", () => {
     expect(codes(`No AI provider was found in the project [${noneFound}].`, staticEv)).toEqual([]);
   });
 
+  it("saying no AI provider is used, against a project that declares an AI SDK it never imports", () => {
+    // The scan doesn't record "No AI provider found" for it, so the citation supports nothing.
+    const fetchAi = evidence("fetch-ai");
+    expect(fetchAi.facts.some((f) => f.detector === "ai-provider/none-found")).toBe(false);
+    expect(verifyFailed(verifyText(`${DRAFT_NOTICE}\n\nThe app does not use an AI provider [${noneFound}].`, fetchAi, emptyAnswers()), true)).toBe(true);
+    expect(codes(`The app does not use an AI provider [${noneFound}].`, fetchAi)).not.toEqual([]);
+    expect(codes(`The app does not use an AI provider [${noneFound}].`, staticEv)).toEqual([]);
+  });
+
   it("stating an inferred fact as plain fact", () => {
     expect(codes(`Request bodies are written to the logs [${logging}].`)).toContain("unqualified-inference");
     expect(codes(`Request bodies appear to be written to the logs [${logging}].`)).toEqual([]);
