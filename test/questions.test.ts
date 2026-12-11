@@ -28,7 +28,7 @@ describe("the question bank", () => {
 
   it("only asks profile items that exist", () => {
     for (const b of BANK) {
-      for (const e of ["notes-saas", "static-site", "express-pg"]) {
+      for (const e of ["notes-saas", "static-site", "express-pg", "fetch-ai"]) {
         const r = answerQuestion(b, evidence(e), emptyAnswers());
         for (const n of r.needs) {
           if (n.key.startsWith("profile.")) expect(Object.values(PROFILE).some((p) => p.key === n.key), n.key).toBe(true);
@@ -37,7 +37,7 @@ describe("the question bank", () => {
     }
   });
 
-  it.each(["notes-saas", "express-pg", "static-site"])("never states anything without a real reference (%s)", (name) => {
+  it.each(["notes-saas", "express-pg", "static-site", "fetch-ai"])("never states anything without a real reference (%s)", (name) => {
     const ev = evidence(name);
     const known = new Set([...ev.facts.map((f) => f.id), ...ev.findings.map((f) => f.id)]);
     for (const r of answerAll(ev, emptyAnswers())) {
@@ -60,6 +60,24 @@ describe("answers from evidence", () => {
     const r = result("static-site", "ai-use");
     expect(r.status).toBe("answered");
     expect(r.answer).toMatch(/No AI provider SDK from the supported list was found/);
+  });
+
+  it.each(["ai-use", "ai-providers", "ai-data-sent", "ai-training", "ai-oversight", "ai-keys", "ai-browser", "ai-region"])(
+    "asks about an AI SDK that is declared but never imported, and never says no AI is used (%s)",
+    (id) => {
+      const r = result("fetch-ai", id);
+      expect(r.answer).toBe("");
+      expect(r.status).toBe("needs-input");
+      expect(r.needs.map((n) => n.key)).toEqual(["UQ-ai-sdk-declared-unused"]);
+      expect(r.needs[0]!.prompt).toMatch(/declares the package groq-sdk but no use of it was read/);
+    },
+  );
+
+  it("uses the team's answer about a declared but unused AI SDK, attributed to them", () => {
+    const r = result("fetch-ai", "ai-use", answered(emptyAnswers(), "UQ-ai-sdk-declared-unused", "Summaries are sent to Anthropic over its HTTP API."));
+    expect(r.status).toBe("answered");
+    expect(r.answer).toBe("AI providers: Summaries are sent to Anthropic over its HTTP API [A-001].");
+    expect(r.answer).not.toMatch(/No AI provider/);
   });
 
   it("states row-level security from the fact", () => {

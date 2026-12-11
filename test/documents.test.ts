@@ -32,7 +32,7 @@ describe("the documents", () => {
     expect(isDocumentId("contract")).toBe(false);
   });
 
-  describe.each(["notes-saas", "express-pg", "static-site"])("for %s", (name) => {
+  describe.each(["notes-saas", "express-pg", "static-site", "fetch-ai"])("for %s", (name) => {
     const ev = evidence(name);
     for (const [label, answers] of [["without answers", emptyAnswers()], ["with answers", full]] as const) {
       it.each(DOCUMENTS.map((d) => d.id))(`%s passes the verifier with no issues, ${label}`, (id) => {
@@ -95,6 +95,17 @@ describe("the documents", () => {
     const md = buildDocument("ai-use", evidence("static-site"), emptyAnswers(), { locations: false }).markdown;
     expect(md).toMatch(/No AI provider SDK from the supported list was found/);
     expect(md).not.toContain("## Providers and models");
+  });
+
+  it("asks about a declared but unused AI SDK instead of saying no AI is used, in the AI-use statement and the subprocessor list", () => {
+    const ev = evidence("fetch-ai");
+    for (const id of ["ai-use", "subprocessors", "trust-page"] as const) {
+      const md = buildDocument(id, ev, emptyAnswers(), { locations: false }).markdown;
+      expect(md, id).not.toMatch(/No AI provider/);
+      expect(md, id).toContain("The project declares the package groq-sdk but no use of it was read. Which AI providers, if any, does it send data to?");
+    }
+    const sub = buildDocument("subprocessors", ev, emptyAnswers(), { locations: false }).markdown;
+    expect(sub).toMatch(/No database client or migrations from the supported list were found/);
   });
 
   it("notes what the code shows that bears on risk in the DPIA, qualified as inferred", () => {

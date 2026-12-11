@@ -39,6 +39,8 @@ export interface ScanContext {
   /** Some Python file imports one of these modules (or something inside them). */
   hasPyImport(...modules: string[]): boolean;
   hasDep(...names: string[]): boolean;
+  /** Like `hasDep`, but only for package.json files outside tests, specs and fixtures: what the product itself declares. */
+  hasProductDep(...names: string[]): boolean;
   hasDepPrefix(prefix: string): boolean;
   /** The project has significant code in languages Soundings doesn't read, so "not found" can't be claimed. */
   hasUnanalysedCode: boolean;

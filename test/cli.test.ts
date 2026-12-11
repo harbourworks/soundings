@@ -77,6 +77,8 @@ describe("soundings scan", () => {
     expect(await run([root, "--format", "json", "--no-write"], h.deps)).toBe(0);
     const e = EvidenceFile.parse(JSON.parse(h.out.join("\n")));
     expect(e.facts.some((f) => f.kind === "ai_provider" && f.claimType === "observed")).toBe(false);
-    expect(e.facts.some((f) => f.detector === "ai-provider/none-found")).toBe(true);
+    // openai is still declared, and no use of it was read, so the scan asks rather than claiming no AI provider.
+    expect(e.facts.some((f) => f.detector === "ai-provider/none-found")).toBe(false);
+    expect(e.unknowns.map((u) => u.id)).toContain("UQ-ai-sdk-declared-unused");
   });
 });

@@ -1,0 +1,13 @@
+{
+  "name": "fetch-ai",
+  "private": true,
+  "description": "Note summaries. An early prototype used the openai package, which was removed.",
+  "scripts": {
+    "dev": "next dev",
+    "note": "echo @mistralai/mistralai is not a dependency"
+  },
+  "dependencies": {
+    "next": "14.2.0",
+    "groq-sdk": "^1.2.1"
+  }
+}
