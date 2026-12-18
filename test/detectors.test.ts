@@ -951,6 +951,18 @@ describe("ORMs: Prisma and Drizzle", () => {
     expect(f.map((x) => `${x.subject}|${x.detector}`)).toEqual(["PostgreSQL|data-store/postgres"]);
   });
 
+  it("keeps a high-confidence Drizzle fallback alongside a medium-confidence URL", () => {
+    const facts = stores({
+      "package.json": pkg(["drizzle-orm"]),
+      "src/db.ts": 'import { sql } from "drizzle-orm";\nexport const query = sql`select 1`;\n',
+      "docker-compose.yml": "url: postgres://app@db/app\n",
+    });
+    expect(facts.map((f) => [f.subject, f.detector, f.confidence])).toEqual(expect.arrayContaining([
+      ["SQL database (Drizzle)", "data-store/drizzle", "high"],
+      ["PostgreSQL", "data-store/connection-string", "medium"],
+    ]));
+  });
+
   it("reports Prisma and Drizzle on the same engine as one store, and different engines separately", () => {
     const same = stores({
       "package.json": pkg(["@prisma/client", "drizzle-orm"]),

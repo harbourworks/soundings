@@ -69,6 +69,7 @@ function unanalysedQuestion(unsupported: ReturnType<typeof unsupportedCode>): Un
 const SPECIFIC_SQL = new Set(["PostgreSQL", "MySQL", "Supabase Postgres", "SQLite", "SQL Server", "CockroachDB", "Oracle"]);
 /** Facts that only know "some SQL database", from a library or framework that can sit on any engine. */
 const GENERIC_SQL = new Set(["SQL database (SQLAlchemy)", "SQL database (Prisma)", "SQL database (Drizzle)", "SQL database (Django)", "SQL database (TypeORM)", "SQL database (Knex)", "SQL database (Sequelize)"]);
+const CONFIDENCE_RANK = { low: 0, medium: 1, high: 2 } as const;
 /**
  * A bare SQLite import can be a local cache or a one-off script, so it doesn't show which engine an
  * ORM runs on. SQLite named by an ORM itself (Drizzle, Prisma, Django) still does.
@@ -82,7 +83,7 @@ const ormRank = (f: FactDraft) => ORMS.indexOf(f.detector);
 /**
  * Drops a fact when a better one already says the same thing: a connection string for a store a
  * client import already shows, a generic SQL fact (SQLAlchemy, TypeORM, Knex, Sequelize, or Prisma or Drizzle without an engine)
- * once a specific SQL engine is known (other than from a bare SQLite import), and an ORM's fact when a driver (or another ORM) already
+ * once a specific SQL engine is known at equal or higher confidence (other than from a bare SQLite import), and an ORM's fact when a driver (or another ORM) already
  * reports the same engine. That last one is the same database reached two ways, so its locations
  * are kept on the fact that stays.
  */
@@ -92,7 +93,7 @@ export function dropRedundant(facts: FactDraft[]): FactDraft[] {
   const kept = facts.filter((f) => {
     if (f.kind !== "data_store") return true;
     if (f.detector === "data-store/connection-string") return !stores.some((o) => o.subject === f.subject && o.detector !== f.detector);
-    if (GENERIC_SQL.has(f.subject)) return !stores.some(namesEngine);
+    if (GENERIC_SQL.has(f.subject)) return !stores.some((o) => namesEngine(o) && CONFIDENCE_RANK[o.confidence] >= CONFIDENCE_RANK[f.confidence]);
     if (ormRank(f) >= 0) {
       const same = stores.filter((o) => o.subject === f.subject && o.detector !== "data-store/connection-string" && ormRank(o) < ormRank(f));
       const into = same.sort((a, b) => ormRank(a) - ormRank(b))[0];
