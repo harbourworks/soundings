@@ -148,6 +148,7 @@ export function verifyText(source: string, evidence: EvidenceFile, answers: Answ
   const issues: Issue[] = [];
   const texts = sourceTexts(evidence, answers);
   const facts = new Map(evidence.facts.map((f) => [f.id, f]));
+  const unplacedBySubject = new Map(evidence.facts.filter((f) => LOCATION_UNKNOWN.test(f.claim)).map((f) => [f.subject, f]));
   const subjectNames = evidence.facts.filter((f) => f.claimType === "observed").map((f) => f.subject);
   const evidenceText = lower(evidence.facts.map((f) => texts.get(f.id) ?? "").join(" "));
   const { sentences, noticePresent } = sentencesOf(source);
@@ -219,12 +220,12 @@ export function verifyText(source: string, evidence: EvidenceFile, answers: Answ
       }
     }
 
-    // 4. Saying data stays local needs the user's answer when a cited fact says the scan doesn't know where it runs.
+    // 4. Saying data stays local needs the user's answer when the scan doesn't know where a cited subject runs.
     const locality = body.match(LOCALITY);
-    const unplaced = citedFacts.find((f) => LOCATION_UNKNOWN.test(f.claim));
+    const unplaced = citedFacts.map((f) => unplacedBySubject.get(f.subject)).find(Boolean);
     if (locality && unplaced && !citesUser) {
       const asked = evidence.unknowns.find((u) => u.relatedFacts.includes(unplaced.id) && /\bwhere\b/i.test(u.question));
-      add("error", "locality-not-in-source", b, `Says data stays local or on your own systems ("${locality[0]}"), but the cited fact says the scan doesn't read where ${unplaced.subject} runs. Cite your answer about where it runs${asked ? ` (${asked.id})` : ""}.`);
+      add("error", "locality-not-in-source", b, `Says data stays local or on your own systems ("${locality[0]}"), but the scan doesn't read where ${unplaced.subject} runs. Cite your answer about where it runs${asked ? ` (${asked.id})` : ""}.`);
     }
 
     // 5. How sure the source is must show in the wording.

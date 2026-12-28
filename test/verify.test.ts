@@ -319,10 +319,28 @@ describe("saying data stays local when the cited fact says the scan doesn't know
     expect(r.issues.map((i) => i.code)).toEqual(["locality-not-in-source"]);
     expect(r.issues[0]!.severity).toBe("error");
     expect(r.issues[0]!.message).toBe(
-      'Says data stays local or on your own systems ("runs locally"), but the cited fact says the scan doesn\'t read where Ollama runs. Cite your answer about where it runs (UQ-ollama-server-location).',
+      'Says data stays local or on your own systems ("runs locally"), but the scan doesn\'t read where Ollama runs. Cite your answer about where it runs (UQ-ollama-server-location).',
     );
     expect(r.ok).toBe(false);
     expect(verifyFailed(r, true)).toBe(true);
+  });
+
+  it("rejects locality claims citing only the Ollama data-flow fact (issue #97)", () => {
+    const e = evidenceOf({
+      "package.json": JSON.stringify({ name: "demo", dependencies: { ollama: "1", pg: "1" } }),
+      "index.ts": 'import ollama from "ollama"; export function ask(q: string) { return ollama.chat({ model: "llama3", messages: [{ role: "user", content: q }] }); }',
+      "db.ts": 'import { Pool } from "pg"; export const db = new Pool();',
+    });
+    const flow = idOf(e, (f) => f.subject === "Ollama" && f.kind === "data_flow");
+    const pg = idOf(e, (f) => f.kind === "data_store" && f.claimType === "observed");
+    const sentence = `Prompts sent to Ollama stay on this machine [${flow}].`;
+    const r = verifyText(`${DRAFT_NOTICE}\n\n${sentence}`, e, emptyAnswers());
+    expect(r.issues.map((i) => i.code)).toEqual(["locality-not-in-source"]);
+    expect(r.issues[0]!.message).toContain("UQ-ollama-server-location");
+    expect(verifyFailed(r, true)).toBe(true);
+    expect(codes(`Prompts sent to Ollama stay on this machine [${flow}, ${whereId}].`, e, where)).toEqual([]);
+    expect(codes(`Data is stored on our servers [${pg}].`, e, emptyAnswers())).not.toContain("locality-not-in-source");
+    expect(codes(`Prompts are sent to Ollama [${flow}].`, e, emptyAnswers())).toEqual([]);
   });
 
   it("fails the positive wording too, which has no negation at all", () => {
