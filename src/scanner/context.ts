@@ -39,7 +39,7 @@ export function buildContext(project: ProjectFiles): ScanContext {
   for (const file of project.files) {
     if (file !== "package.json" && !file.endsWith("/package.json")) continue;
     const pkg = project.json(file) as Record<string, Record<string, string> | undefined> | null;
-    for (const key of ["dependencies", "devDependencies", "peerDependencies"]) {
+    for (const key of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]) {
       for (const name of Object.keys(pkg?.[key] ?? {})) {
         deps.add(name);
         if (isProductFile(file)) productDeps.add(name);

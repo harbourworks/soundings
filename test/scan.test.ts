@@ -169,6 +169,26 @@ describe("an AI SDK declared in package.json but never imported", () => {
     expect(r.question).toMatch(/declares the package @anthropic-ai\/sdk but/);
   });
 
+  it("counts an optional dependency as declared even without a product import", () => {
+    const r = ai({ "package.json": deps({ next: "14" }, { optionalDependencies: { openai: "1" } }), "src/index.ts": "export const x = 1;" });
+    expect(r.noneFound).toBe(false);
+    expect(r.providers).toEqual([]);
+    expect(r.question).toMatch(/declares the package openai but/);
+  });
+
+  it("uses optional dependencies for provider detection when imported", () => {
+    const r = ai({ "package.json": deps({}, { optionalDependencies: { openai: "1" } }), "src/index.ts": 'import OpenAI from "openai"; export const client = new OpenAI();' });
+    expect(r.noneFound).toBe(false);
+    expect(r.providers).toEqual(["OpenAI"]);
+    expect(r.question).toBeNull();
+  });
+
+  it("does not treat overrides, resolutions, or fixture-only optional dependencies as product declarations", () => {
+    const r = ai({ "package.json": deps({}, { overrides: { openai: "1" }, resolutions: { "groq-sdk": "1" } }), "fixtures/demo/package.json": deps({}, { optionalDependencies: { "@anthropic-ai/sdk": "1" } }) });
+    expect(r.noneFound).toBe(true);
+    expect(r.question).toBeNull();
+  });
+
   it("asks when the SDK is imported only in a test file", () => {
     const r = ai({ "package.json": deps({ openai: "1" }), "test/ai.test.ts": `import OpenAI from "openai";\nexport const c = new OpenAI();\n` });
     expect(r.providers).toEqual([]);
